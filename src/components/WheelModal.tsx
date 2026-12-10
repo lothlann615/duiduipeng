@@ -12,6 +12,7 @@ interface WheelModalProps {
   fastMode: boolean;
   onEachSpinReward: (slice: WheelSlice) => void;
   onCompleteAll: () => void;
+  onSkipRun?: () => void;
 }
 
 function polarToCartesian(cx: number, cy: number, r: number, angleDeg: number) {
@@ -58,6 +59,7 @@ export const WheelModal: React.FC<WheelModalProps> = ({
   fastMode,
   onEachSpinReward,
   onCompleteAll,
+  onSkipRun,
 }) => {
   const activeSlices = slices.length > 0 ? slices : WHEEL_SLICES;
   const [currentSpin, setCurrentSpin] = useState(1);
@@ -69,50 +71,88 @@ export const WheelModal: React.FC<WheelModalProps> = ({
   const onEachRef = useRef(onEachSpinReward);
   const onCompleteRef = useRef(onCompleteAll);
   const slicesRef = useRef(activeSlices);
+  const fastModeRef = useRef(fastMode);
+  const tickTimersRef = useRef<number[]>([]);
 
   onEachRef.current = onEachSpinReward;
   onCompleteRef.current = onCompleteAll;
   slicesRef.current = activeSlices;
+  fastModeRef.current = fastMode;
+
+  const clearTickTimers = () => {
+    for (const id of tickTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    tickTimersRef.current = [];
+  };
 
   useEffect(() => {
-    if (!isOpen || totalSpins <= 0) return;
+    if (!isOpen || totalSpins <= 0) {
+      clearTickTimers();
+      setIsSpinning(false);
+      setRotation(0);
+      setLastWon(null);
+      setWonList([]);
+      setCurrentSpin(1);
+      return;
+    }
 
     cancelledRef.current = false;
     setCurrentSpin(1);
     setWonList([]);
     setLastWon(null);
+    setIsSpinning(false);
+    setRotation(0);
 
     let cumulativeRotation = 0;
     const currentSlices = slicesRef.current;
     const sliceCount = currentSlices.length;
     const sliceAngle = 360 / sliceCount;
 
+    const nextPaint = () =>
+      new Promise<void>((resolve) => {
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => resolve());
+        });
+      });
+
     const runQueue = async () => {
+      // Ensure the browser paints the 0deg initial state before starting transition
+      await nextPaint();
+      if (cancelledRef.current) return;
+
       for (let s = 1; s <= totalSpins; s++) {
         if (cancelledRef.current) return;
+        const isFast = fastModeRef.current;
         setCurrentSpin(s);
         setLastWon(null);
         setIsSpinning(true);
+
+        // Wait one paint so transition property is active before changing transform
+        await nextPaint();
+        if (cancelledRef.current) return;
 
         const { slice, index } = rollWheelSlice(currentSlices);
         const centerAngle = (index + 0.5) * sliceAngle;
         const desiredMod = (360 - centerAngle) % 360;
         const currentMod = ((cumulativeRotation % 360) + 360) % 360;
         const deltaMod = (desiredMod - currentMod + 360) % 360;
-        const extraSpins = fastMode ? 720 : 1440;
+        const extraSpins = isFast ? 720 : 1440;
         cumulativeRotation += extraSpins + deltaMod;
 
         setRotation(cumulativeRotation);
 
-        const spinDuration = fastMode ? 650 : 1450;
-        const tickCount = fastMode ? 5 : 10;
+        const spinDuration = isFast ? 650 : 1450;
+        const tickCount = isFast ? 5 : 10;
+        clearTickTimers();
         for (let t = 0; t < tickCount; t++) {
           const tickDelay = Math.round((spinDuration * 0.85 * t) / tickCount);
-          setTimeout(() => {
+          const timerId = window.setTimeout(() => {
             if (!cancelledRef.current) {
               soundEngine.playWheelTick();
             }
           }, tickDelay);
+          tickTimersRef.current.push(timerId);
         }
         await new Promise((res) => setTimeout(res, spinDuration));
         if (cancelledRef.current) return;
@@ -123,7 +163,7 @@ export const WheelModal: React.FC<WheelModalProps> = ({
         soundEngine.playWheelWin();
         onEachRef.current(slice);
 
-        const pauseAfter = fastMode ? 380 : 750;
+        const pauseAfter = isFast ? 380 : 750;
         await new Promise((res) => setTimeout(res, pauseAfter));
       }
 
@@ -136,12 +176,14 @@ export const WheelModal: React.FC<WheelModalProps> = ({
 
     return () => {
       cancelledRef.current = true;
+      clearTickTimers();
     };
-  }, [isOpen, totalSpins, fastMode]);
+  }, [isOpen, totalSpins]);
 
   const handleSkipRemaining = () => {
     if (!isOpen) return;
     cancelledRef.current = true;
+    clearTickTimers();
     const alreadyDone = wonList.length;
     const remaining = totalSpins - alreadyDone;
     for (let i = 0; i < remaining; i++) {
@@ -149,6 +191,20 @@ export const WheelModal: React.FC<WheelModalProps> = ({
       onEachRef.current(slice);
     }
     soundEngine.playWheelWin();
+    onCompleteRef.current();
+  };
+
+  const handleSkipFullRun = () => {
+    if (!isOpen || !onSkipRun) return;
+    cancelledRef.current = true;
+    clearTickTimers();
+    const alreadyDone = wonList.length;
+    const remaining = totalSpins - alreadyDone;
+    for (let i = 0; i < remaining; i++) {
+      const { slice } = rollWheelSlice(slicesRef.current);
+      onEachRef.current(slice);
+    }
+    onSkipRun();
     onCompleteRef.current();
   };
 
@@ -177,13 +233,24 @@ export const WheelModal: React.FC<WheelModalProps> = ({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleSkipRemaining}
-            className="px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors whitespace-nowrap shrink-0"
-          >
-            跳过转盘
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSkipRemaining}
+              className="px-3 py-1.5 text-xs font-medium text-slate-300 hover:text-white bg-slate-800 hover:bg-slate-700 rounded-lg border border-slate-700 transition-colors whitespace-nowrap"
+            >
+              跳过转盘
+            </button>
+            {onSkipRun && (
+              <button
+                type="button"
+                onClick={handleSkipFullRun}
+                className="px-3 py-1.5 text-xs font-semibold text-amber-200 hover:text-amber-100 bg-amber-500/20 hover:bg-amber-500/30 rounded-lg border border-amber-400/50 transition-colors whitespace-nowrap"
+              >
+                跳过过程
+              </button>
+            )}
+          </div>
         </div>
 
         {/* Wheel Canvas */}
@@ -201,7 +268,7 @@ export const WheelModal: React.FC<WheelModalProps> = ({
           </div>
 
           <div
-            className="w-64 h-64 sm:w-72 sm:h-72 rounded-full border-4 border-amber-500/70 shadow-xl overflow-hidden bg-slate-900"
+            className="w-64 h-64 sm:w-72 sm:h-72 rounded-full border-4 border-amber-500/70 shadow-xl overflow-hidden bg-slate-900 will-change-transform"
             style={{
               transform: `rotate(${rotation}deg)`,
               transition: isSpinning

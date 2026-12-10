@@ -15,6 +15,7 @@ import {
   evaluateNextElimination,
   performRoundDrop,
   removeWatchesFromBoard,
+  rollWheelSlice,
   runProbabilityBenchmarkAsync,
 } from './engine/simulation';
 import {
@@ -125,6 +126,9 @@ export default function App() {
   const currentRoundWatchNotesRef = useRef<string[]>([]);
   const dropGainTimerRef = useRef<number | null>(null);
   const dropGainSeqRef = useRef(0);
+  const skipRunRef = useRef(false);
+  const sleepTimerRef = useRef<number | null>(null);
+  const sleepResolveRef = useRef<(() => void) | null>(null);
 
   const notifyDropGain = useCallback((amount: number) => {
     if (amount <= 0) return;
@@ -142,6 +146,12 @@ export default function App() {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      if (sleepTimerRef.current !== null) {
+        window.clearTimeout(sleepTimerRef.current);
+      }
+      if (dropGainTimerRef.current !== null) {
+        window.clearTimeout(dropGainTimerRef.current);
+      }
     };
   }, []);
 
@@ -202,7 +212,29 @@ export default function App() {
     } catch {}
   }, [lifetimeChests]);
 
-  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const sleep = (ms: number) =>
+    new Promise<void>((resolve) => {
+      if (skipRunRef.current) {
+        resolve();
+        return;
+      }
+      sleepResolveRef.current = resolve;
+      sleepTimerRef.current = window.setTimeout(() => {
+        sleepTimerRef.current = null;
+        sleepResolveRef.current = null;
+        resolve();
+      }, ms);
+    });
+
+  const wakeSleepImmediately = useCallback(() => {
+    if (sleepTimerRef.current !== null) {
+      window.clearTimeout(sleepTimerRef.current);
+      sleepTimerRef.current = null;
+    }
+    const res = sleepResolveRef.current;
+    sleepResolveRef.current = null;
+    if (res) res();
+  }, []);
 
   const waitForWheel = (spinCount: number): Promise<void> => {
     return new Promise((resolve) => {
@@ -238,10 +270,22 @@ export default function App() {
 
   const isRunning = phase !== 'IDLE' && phase !== 'ROUND_SUMMARY';
 
+  const handleSkipAnimation = useCallback(() => {
+    if (runStatsRef.current.baseDrops <= 1) return;
+    skipRunRef.current = true;
+    setHighlightedCells([]);
+    setActiveLines([]);
+    setHighlightKind('none');
+    setActiveBanner(null);
+    setFloatingBurstText(null);
+    wakeSleepImmediately();
+  }, [wakeSleepImmediately]);
+
   const startSimulation = async () => {
     if (phase !== 'IDLE') return;
     if (coins < multiplier) return;
 
+    skipRunRef.current = false;
     setCoins((prev) => prev - multiplier);
     remainingDropsRef.current = multiplier;
     runStatsRef.current = createInitialRunStats(multiplier);
@@ -254,15 +298,27 @@ export default function App() {
       c ? { ...c, isNewInRound: false } : null
     );
     let roundNum = 0;
+    const skippedLogs: RoundLogEntry[] = [];
 
-    while (remainingDropsRef.current > 0 && isMountedRef.current) {
+    const applyWheelSliceSync = (slice: WheelSlice) => {
+      if (slice.bonusDrops > 0) {
+        remainingDropsRef.current += slice.bonusDrops;
+        runStatsRef.current.extraDropsFromWatch += slice.bonusDrops;
+      }
+      runStatsRef.current.chests.blue += slice.chests.blue;
+      runStatsRef.current.chests.purple += slice.chests.purple;
+      runStatsRef.current.chests.gold += slice.chests.gold;
+      currentRoundWatchNotesRef.current.push(slice.shortLabel);
+    };
+
+    while (remainingDropsRef.current > 0 && isMountedRef.current && roundNum < 2000) {
       roundNum += 1;
       runStatsRef.current.roundsPlayed = roundNum;
       const roundHighlights: string[] = [];
       let roundTone: RoundLogEntry['tone'] = 'neutral';
 
       // 1. 投入彩蛋
-      setPhase('DROPPING');
+      if (!skipRunRef.current) setPhase('DROPPING');
       const { nextBoard, droppedCount, watchIndices } = performRoundDrop(
         currentBoard,
         remainingDropsRef.current,
@@ -277,92 +333,112 @@ export default function App() {
       remainingDropsRef.current -= droppedCount;
       runStatsRef.current.totalDrops += droppedCount;
 
-      setBoard([...currentBoard]);
-      setRemainingDrops(remainingDropsRef.current);
-      setRunStats({
-        ...runStatsRef.current,
-        chests: { ...runStatsRef.current.chests },
-      });
-      setActiveCallout(`第 ${roundNum} 轮：向棋盘空位投入 ${droppedCount} 个图案`);
-      soundEngine.playDrop(droppedCount);
-      await sleep(fastMode ? 170 : 420);
-      if (!isMountedRef.current) return;
-
-      // 2. 幸运怀表判定：先放大1.1倍+外发光并消除怀表，再弹出转盘
-      if (watchIndices.length > 0) {
-        setPhase('WATCH_WHEEL');
-        setHighlightedCells(watchIndices);
-        setHighlightKind('watch');
-        setFloatingBurstText(null);
-        setActiveCallout(`发现 ${watchIndices.length} 个幸运怀表，正在消除并启动转盘`);
-        soundEngine.playWatchAppear();
-
-        runStatsRef.current.watchHits += watchIndices.length;
-        currentRoundWatchNotesRef.current = [];
+      if (!skipRunRef.current) {
+        setBoard([...currentBoard]);
+        setRemainingDrops(remainingDropsRef.current);
         setRunStats({
           ...runStatsRef.current,
           chests: { ...runStatsRef.current.chests },
         });
-
-        await sleep(fastMode ? 240 : 520);
+        setActiveCallout(`第 ${roundNum} 轮：向棋盘空位投入 ${droppedCount} 个图案`);
+        soundEngine.playDrop(droppedCount);
+        await sleep(fastMode ? 170 : 420);
         if (!isMountedRef.current) return;
+      }
+
+      // 2. 幸运怀表判定：先放大1.1倍+外发光并消除怀表，再弹出转盘
+      if (watchIndices.length > 0) {
+        runStatsRef.current.watchHits += watchIndices.length;
+        currentRoundWatchNotesRef.current = [];
+
+        if (!skipRunRef.current) {
+          setPhase('WATCH_WHEEL');
+          setHighlightedCells(watchIndices);
+          setHighlightKind('watch');
+          setFloatingBurstText(null);
+          setActiveCallout(`发现 ${watchIndices.length} 个幸运怀表，正在消除并启动转盘`);
+          soundEngine.playWatchAppear();
+          setRunStats({
+            ...runStatsRef.current,
+            chests: { ...runStatsRef.current.chests },
+          });
+
+          await sleep(fastMode ? 240 : 520);
+          if (!isMountedRef.current) return;
+        }
 
         // Remove watches from the board BEFORE popping open the wheel (never triggers 全消)
         currentBoard = removeWatchesFromBoard(currentBoard);
-        setBoard([...currentBoard]);
-        setHighlightedCells([]);
-        setHighlightKind('none');
 
-        await sleep(fastMode ? 180 : 340);
-        if (!isMountedRef.current) return;
+        if (!skipRunRef.current) {
+          setBoard([...currentBoard]);
+          setHighlightedCells([]);
+          setHighlightKind('none');
 
-        await waitForWheel(watchIndices.length);
-        if (!isMountedRef.current) return;
+          await sleep(fastMode ? 180 : 340);
+          if (!isMountedRef.current) return;
+        }
+
+        if (skipRunRef.current) {
+          for (let w = 0; w < watchIndices.length; w++) {
+            const { slice } = rollWheelSlice(config.wheelSlices);
+            applyWheelSliceSync(slice);
+          }
+        } else {
+          await waitForWheel(watchIndices.length);
+          if (!isMountedRef.current) return;
+        }
 
         roundHighlights.push(
           `怀表×${watchIndices.length} (${currentRoundWatchNotesRef.current.join('、')})`
         );
         roundTone = 'special';
-        await sleep(fastMode ? 100 : 200);
-        if (!isMountedRef.current) return;
+        if (!skipRunRef.current) {
+          await sleep(fastMode ? 100 : 200);
+          if (!isMountedRef.current) return;
+        }
       }
 
       // 3. 幸运彩蛋判定
       const luckyIndices = countNewLuckyEggs(currentBoard, selectedLuckyEgg);
       if (luckyIndices.length > 0) {
-        setPhase('LUCKY_EGG');
         const luckyBonus = luckyIndices.length * config.luckyEggBonus;
         remainingDropsRef.current += luckyBonus;
         runStatsRef.current.luckyEggHits += luckyIndices.length;
         runStatsRef.current.extraDropsFromLuckyEgg += luckyBonus;
-
-        setRemainingDrops(remainingDropsRef.current);
-        notifyDropGain(luckyBonus);
-        setRunStats({
-          ...runStatsRef.current,
-          chests: { ...runStatsRef.current.chests },
-        });
-        setHighlightedCells(luckyIndices);
-        setHighlightKind('lucky-egg');
-        setFloatingBurstText(luckyBonus > 0 ? `幸运 +${luckyBonus}次` : `幸运彩蛋 ×${luckyIndices.length}`);
-        setActiveCallout(
-          `命中 ${luckyIndices.length} 个幸运彩蛋（${EGG_MAP[selectedLuckyEgg].shortName}），额外次数 +${luckyBonus}`
-        );
-        soundEngine.playLuckyEgg();
         roundHighlights.push(
           `幸运彩蛋×${luckyIndices.length}${luckyBonus > 0 ? ` (+${luckyBonus}次)` : ''}`
         );
         if (roundTone === 'neutral') roundTone = 'lucky';
 
-        await sleep(fastMode ? 200 : 480);
-        if (!isMountedRef.current) return;
-        setHighlightedCells([]);
-        setHighlightKind('none');
-        setFloatingBurstText(null);
+        if (!skipRunRef.current) {
+          setPhase('LUCKY_EGG');
+          setRemainingDrops(remainingDropsRef.current);
+          notifyDropGain(luckyBonus);
+          setRunStats({
+            ...runStatsRef.current,
+            chests: { ...runStatsRef.current.chests },
+          });
+          setHighlightedCells(luckyIndices);
+          setHighlightKind('lucky-egg');
+          setFloatingBurstText(
+            luckyBonus > 0 ? `幸运 +${luckyBonus}次` : `幸运彩蛋 ×${luckyIndices.length}`
+          );
+          setActiveCallout(
+            `命中 ${luckyIndices.length} 个幸运彩蛋（${EGG_MAP[selectedLuckyEgg].shortName}），额外次数 +${luckyBonus}`
+          );
+          soundEngine.playLuckyEgg();
+
+          await sleep(fastMode ? 200 : 480);
+          if (!isMountedRef.current) return;
+          setHighlightedCells([]);
+          setHighlightKind('none');
+          setFloatingBurstText(null);
+        }
       }
 
       // 4. 棋盘消除判定
-      setPhase('ELIMINATING');
+      if (!skipRunRef.current) setPhase('ELIMINATING');
       let hasEliminatedInRound = false;
       let comboStep = 0;
 
@@ -374,78 +450,79 @@ export default function App() {
         );
         if (!step) break;
 
-        setHighlightedCells(step.cells);
-        setActiveLines(step.lines);
-        setHighlightKind(step.type);
+        if (!skipRunRef.current) {
+          setHighlightedCells(step.cells);
+          setActiveLines(step.lines);
+          setHighlightKind(step.type);
 
-        if (step.type === 'all-nine') {
-          setActiveBanner({
-            kind: 'all-nine',
-            title: 'ALL NINE',
-            subtitle: '九色归位',
-            bonusDrops: step.bonusDrops,
-            chestTier: 'gold',
-            chestCount: step.chests.gold,
-          });
-          setFloatingBurstText(null);
-          setActiveCallout(
-            `归位达成！9 种彩蛋集齐 · 次数 +${step.bonusDrops} · 金色宝箱 ×1`
-          );
-          soundEngine.playSpecialClear();
-        } else if (step.type === 'line') {
-          setActiveBanner({
-            kind: 'line',
-            title: 'TRIPLE MATCH',
-            subtitle: `一线消除 ×${step.lineCount}`,
-            bonusDrops: step.bonusDrops,
-            chestTier: 'purple',
-            chestCount: step.chests.purple,
-          });
-          setFloatingBurstText(null);
-          setActiveCallout(
-            `一线消除 ×${step.lineCount} · 次数 +${step.bonusDrops} · 紫色宝箱 ×${step.chests.purple}`
-          );
-          soundEngine.playLineClear(comboStep);
-          comboStep += 1;
-        } else if (step.type === 'pair') {
-          const eggName = step.pattern ? EGG_MAP[step.pattern].shortName : '彩蛋';
-          setActiveBanner({
-            kind: 'pair',
-            title: 'DOUBLE MATCH',
-            subtitle: `${eggName} · 相同两消`,
-            bonusDrops: step.bonusDrops,
-            chestTier: 'blue',
-            chestCount: step.chests.blue,
-          });
-          setFloatingBurstText(null);
-          setActiveCallout(
-            `相同两消（${eggName}）· 次数 +${step.bonusDrops} · 蓝色宝箱 ×1`
-          );
-          soundEngine.playPairClear(comboStep);
-          comboStep += 1;
-        } else if (step.type === 'full-clear') {
-          setActiveBanner({
-            kind: 'full-clear',
-            title: 'FULL CLEAR',
-            subtitle: '全盘清空',
-            bonusDrops: step.bonusDrops,
-            chestTier: 'purple',
-            chestCount: step.chests.purple,
-          });
-          setFloatingBurstText(null);
-          setActiveCallout(
-            `全消达成！棋盘清空 · 次数 +${step.bonusDrops} · 紫色宝箱 ×2`
-          );
-          soundEngine.playSpecialClear();
+          if (step.type === 'all-nine') {
+            setActiveBanner({
+              kind: 'all-nine',
+              title: 'ALL NINE',
+              subtitle: '九色归位',
+              bonusDrops: step.bonusDrops,
+              chestTier: 'gold',
+              chestCount: step.chests.gold,
+            });
+            setFloatingBurstText(null);
+            setActiveCallout(
+              `归位达成！9 种彩蛋集齐 · 次数 +${step.bonusDrops} · 金色宝箱 ×1`
+            );
+            soundEngine.playSpecialClear();
+          } else if (step.type === 'line') {
+            setActiveBanner({
+              kind: 'line',
+              title: 'TRIPLE MATCH',
+              subtitle: `一线消除 ×${step.lineCount}`,
+              bonusDrops: step.bonusDrops,
+              chestTier: 'purple',
+              chestCount: step.chests.purple,
+            });
+            setFloatingBurstText(null);
+            setActiveCallout(
+              `一线消除 ×${step.lineCount} · 次数 +${step.bonusDrops} · 紫色宝箱 ×${step.chests.purple}`
+            );
+            soundEngine.playLineClear(comboStep);
+            comboStep += 1;
+          } else if (step.type === 'pair') {
+            const eggName = step.pattern ? EGG_MAP[step.pattern].shortName : '彩蛋';
+            setActiveBanner({
+              kind: 'pair',
+              title: 'DOUBLE MATCH',
+              subtitle: `${eggName} · 相同两消`,
+              bonusDrops: step.bonusDrops,
+              chestTier: 'blue',
+              chestCount: step.chests.blue,
+            });
+            setFloatingBurstText(null);
+            setActiveCallout(
+              `相同两消（${eggName}）· 次数 +${step.bonusDrops} · 蓝色宝箱 ×1`
+            );
+            soundEngine.playPairClear(comboStep);
+            comboStep += 1;
+          } else if (step.type === 'full-clear') {
+            setActiveBanner({
+              kind: 'full-clear',
+              title: 'FULL CLEAR',
+              subtitle: '全盘清空',
+              bonusDrops: step.bonusDrops,
+              chestTier: 'purple',
+              chestCount: step.chests.purple,
+            });
+            setFloatingBurstText(null);
+            setActiveCallout(
+              `全消达成！棋盘清空 · 次数 +${step.bonusDrops} · 紫色宝箱 ×2`
+            );
+            soundEngine.playSpecialClear();
+          }
+
+          await sleep(fastMode ? 240 : 620);
+          if (!isMountedRef.current) return;
         }
-
-        await sleep(fastMode ? 240 : 620);
-        if (!isMountedRef.current) return;
 
         currentBoard = applyEliminationToBoard(currentBoard, step);
         remainingDropsRef.current += step.bonusDrops;
         runStatsRef.current.extraDropsFromElimination += step.bonusDrops;
-        notifyDropGain(step.bonusDrops);
         runStatsRef.current.chests.blue += step.chests.blue;
         runStatsRef.current.chests.purple += step.chests.purple;
         runStatsRef.current.chests.gold += step.chests.gold;
@@ -470,31 +547,35 @@ export default function App() {
           roundTone = 'special';
         }
 
-        setBoard([...currentBoard]);
-        setRemainingDrops(remainingDropsRef.current);
-        setRunStats({
-          ...runStatsRef.current,
-          chests: { ...runStatsRef.current.chests },
-        });
-        setHighlightedCells([]);
-        setActiveLines([]);
-        setHighlightKind('none');
-        setActiveBanner(null);
-        setFloatingBurstText(null);
+        if (!skipRunRef.current) {
+          notifyDropGain(step.bonusDrops);
+          setBoard([...currentBoard]);
+          setRemainingDrops(remainingDropsRef.current);
+          setRunStats({
+            ...runStatsRef.current,
+            chests: { ...runStatsRef.current.chests },
+          });
+          setHighlightedCells([]);
+          setActiveLines([]);
+          setHighlightKind('none');
+          setActiveBanner(null);
+          setFloatingBurstText(null);
+        }
 
         if (step.type === 'all-nine' || step.type === 'full-clear') {
           break;
         }
 
         hasEliminatedInRound = true;
-        await sleep(fastMode ? 100 : 220);
+        if (!skipRunRef.current) {
+          await sleep(fastMode ? 100 : 220);
+        }
       }
 
       // End of round: clear isNewInRound flag on leftover cells
       currentBoard = currentBoard.map((c) =>
         c ? { ...c, isNewInRound: false } : null
       );
-      setBoard([...currentBoard]);
 
       const entry: RoundLogEntry = {
         id: `round-${Date.now()}-${roundNum}`,
@@ -504,21 +585,79 @@ export default function App() {
           roundHighlights.length > 0 ? roundHighlights : ['未触发消除，图案保留'],
         tone: roundTone,
       };
-      setLogs((prev) => [entry, ...prev]);
 
-      if (remainingDropsRef.current > 0) {
-        await sleep(fastMode ? 90 : 200);
+      if (skipRunRef.current) {
+        skippedLogs.push(entry);
+      } else {
+        setBoard([...currentBoard]);
+        setLogs((prev) => [entry, ...prev]);
+
+        if (remainingDropsRef.current > 0) {
+          await sleep(fastMode ? 90 : 200);
+        }
       }
     }
 
     if (!isMountedRef.current) return;
 
-    setActiveCallout(null);
+    // Sync final board, logs, and stats (especially important when skipped)
+    setHighlightedCells([]);
+    setActiveLines([]);
+    setHighlightKind('none');
+    setActiveBanner(null);
+    setFloatingBurstText(null);
+    setBoard([...currentBoard]);
+    setRemainingDrops(remainingDropsRef.current);
+    setRunStats({
+      ...runStatsRef.current,
+      chests: { ...runStatsRef.current.chests },
+    });
+    if (skippedLogs.length > 0) {
+      setLogs((prev) => [...skippedLogs.slice().reverse(), ...prev]);
+    }
+
     setLifetimeChests((prev) => ({
       blue: prev.blue + runStatsRef.current.chests.blue,
       purple: prev.purple + runStatsRef.current.chests.purple,
       gold: prev.gold + runStatsRef.current.chests.gold,
     }));
+
+    // 单抽不弹结算弹窗，直接回到待命状态并在底部提示栏展示结果
+    if (runStatsRef.current.baseDrops === 1) {
+      const {
+        chests,
+        totalDrops,
+        pairCount,
+        lineCount,
+        fullClearCount,
+        allNineCount,
+        luckyEggHits,
+        watchHits,
+      } = runStatsRef.current;
+      const chestParts: string[] = [];
+      if (chests.blue > 0) chestParts.push(`蓝箱×${chests.blue}`);
+      if (chests.purple > 0) chestParts.push(`紫箱×${chests.purple}`);
+      if (chests.gold > 0) chestParts.push(`金箱×${chests.gold}`);
+      const hasEvent =
+        chestParts.length > 0 ||
+        luckyEggHits > 0 ||
+        watchHits > 0 ||
+        pairCount > 0 ||
+        lineCount > 0 ||
+        fullClearCount > 0 ||
+        allNineCount > 0;
+      setActiveCallout(
+        hasEvent
+          ? `单抽完成（共投入 ${totalDrops} 次）${
+              chestParts.length > 0 ? ` · 获得 ${chestParts.join(' ')}` : ''
+            }`
+          : '单抽完成 · 未触发消除，图案已保留'
+      );
+      setPhase('IDLE');
+      return;
+    }
+
+    setActiveCallout(null);
     setPhase('ROUND_SUMMARY');
     soundEngine.playSummary();
   };
@@ -805,14 +944,24 @@ export default function App() {
                     ? `彩蛋币不足（需 ${multiplier}）`
                     : `开始投入 ×${multiplier}（消耗 ${multiplier} 币）`}
                 </button>
-                <button
-                  type="button"
-                  disabled={isRunning || remainingBoardCount === 0}
-                  onClick={handleClearBoard}
-                  className="py-3.5 px-3.5 rounded-xl text-xs font-semibold bg-[#0B1526] border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
-                >
-                  清空棋盘
-                </button>
+                {isRunning && runStats.baseDrops > 1 ? (
+                  <button
+                    type="button"
+                    onClick={handleSkipAnimation}
+                    className="py-3.5 px-3.5 rounded-xl text-xs font-semibold bg-amber-500/15 border border-amber-400/60 text-amber-200 hover:bg-amber-500/25 hover:text-amber-100 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    跳过过程
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={isRunning || remainingBoardCount === 0}
+                    onClick={handleClearBoard}
+                    className="py-3.5 px-3.5 rounded-xl text-xs font-semibold bg-[#0B1526] border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    清空棋盘
+                  </button>
+                )}
               </div>
             </div>
           </section>
@@ -1031,6 +1180,7 @@ export default function App() {
         fastMode={fastMode}
         onEachSpinReward={handleEachWheelReward}
         onCompleteAll={handleCompleteWheel}
+        onSkipRun={runStats.baseDrops > 1 ? handleSkipAnimation : undefined}
       />
 
       <ConfigModal
