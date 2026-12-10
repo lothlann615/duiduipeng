@@ -322,3 +322,41 @@ export const ChestArtwork: React.FC<{
     </svg>
   );
 };
+
+export const EggCoinArtwork: React.FC<{ className?: string }> = ({
+  className = 'w-8 h-8',
+}) => {
+  return (
+    <svg viewBox="0 0 48 48" fill="none" className={className} aria-hidden="true">
+      {/* Scalloped gold coin rim */}
+      <path
+        d="M24 3C26.7 3 28.4 4.8 30.8 5.5C33.3 6.2 35.6 5.4 37.8 7.1C40 8.8 39.8 11.3 41.3 13.4C42.8 15.5 45 16.5 45 19.2C45 21.8 43.3 23.8 43.3 26.3C43.3 28.8 45 30.8 44.3 33.4C43.6 36 41.2 36.4 39.5 38.4C37.8 40.4 37.7 42.8 35.1 43.8C32.5 44.8 30.5 43.3 27.9 43.8C25.3 44.3 23.6 46 21 45.2C18.4 44.4 17.3 42.2 14.9 41.1C12.5 40 10.1 40.6 8.3 38.6C6.5 36.6 7.1 34.1 5.8 31.8C4.5 29.5 2.8 28.1 3.1 25.4C3.4 22.7 5.2 21.1 5.3 18.5C5.4 15.9 3.7 13.9 4.7 11.4C5.7 8.9 8.2 8.7 10.1 7C12 5.3 12.4 3.1 15 2.7C17.6 2.3 19.3 4 21.8 3.6C22.6 3.4 23.3 3 24 3Z"
+        fill="#F59E0B"
+        stroke="#92400E"
+        strokeWidth="2"
+      />
+      <circle cx="24" cy="24" r="16" fill="#FDE047" stroke="#D97706" strokeWidth="1.6" />
+      <circle cx="24" cy="24" r="13" fill="#B91C1C" stroke="#7F1D1D" strokeWidth="1.4" />
+      {/* Mini golden egg inside coin */}
+      <path
+        d="M24 14.5C19.8 14.5 17 20.5 17 25.5C17 30 20 33 24 33C28 33 31 30 31 25.5C31 20.5 28.2 14.5 24 14.5Z"
+        fill="#FACC15"
+        stroke="#92400E"
+        strokeWidth="1.2"
+      />
+      <path
+        d="M24 19.2L25.1 21.9L28 22.1L25.7 23.9L26.5 26.8L24 25.1L21.5 26.8L22.3 23.9L20 22.1L22.9 21.9L24 19.2Z"
+        fill="#FEF9C3"
+      />
+      {/* Rim shine */}
+      <path
+        d="M14 14C16.5 11.2 20 9.8 23.5 9.8"
+        stroke="#FEF9C3"
+        strokeWidth="2"
+        strokeLinecap="round"
+        opacity="0.85"
+      />
+    </svg>
+  );
+};
+

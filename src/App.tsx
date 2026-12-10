@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   DEFAULT_CONFIG,
   EGG_DEFINITIONS,
@@ -30,7 +31,7 @@ import {
 } from './types/game';
 import { soundEngine } from './utils/sound';
 import { ChestArtwork, EggArtwork } from './components/EggArtwork';
-import { GameBoard } from './components/GameBoard';
+import { ActiveBannerInfo, GameBoard } from './components/GameBoard';
 import { WheelModal } from './components/WheelModal';
 import { ConfigModal } from './components/ConfigModal';
 import { SummaryModal } from './components/SummaryModal';
@@ -102,6 +103,7 @@ export default function App() {
   >('none');
   const [activeLines, setActiveLines] = useState<[number, number, number][]>([]);
   const [activeCallout, setActiveCallout] = useState<string | null>(null);
+  const [activeBanner, setActiveBanner] = useState<ActiveBannerInfo | null>(null);
   const [floatingBurstText, setFloatingBurstText] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<'board' | 'probability'>('board');
@@ -113,6 +115,7 @@ export default function App() {
   const [configOpen, setConfigOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
   const [bgError, setBgError] = useState(false);
+  const [dropGainNotice, setDropGainNotice] = useState<{ key: number; amount: number } | null>(null);
 
   // Refs for clean async loop orchestration
   const isMountedRef = useRef(true);
@@ -120,6 +123,20 @@ export default function App() {
   const runStatsRef = useRef<RunStats>(createInitialRunStats(0));
   const wheelResolverRef = useRef<(() => void) | null>(null);
   const currentRoundWatchNotesRef = useRef<string[]>([]);
+  const dropGainTimerRef = useRef<number | null>(null);
+  const dropGainSeqRef = useRef(0);
+
+  const notifyDropGain = useCallback((amount: number) => {
+    if (amount <= 0) return;
+    dropGainSeqRef.current += 1;
+    setDropGainNotice({ key: dropGainSeqRef.current, amount });
+    if (dropGainTimerRef.current !== null) {
+      window.clearTimeout(dropGainTimerRef.current);
+    }
+    dropGainTimerRef.current = window.setTimeout(() => {
+      setDropGainNotice(null);
+    }, 900);
+  }, []);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -200,6 +217,7 @@ export default function App() {
       remainingDropsRef.current += slice.bonusDrops;
       runStatsRef.current.extraDropsFromWatch += slice.bonusDrops;
       setRemainingDrops(remainingDropsRef.current);
+      notifyDropGain(slice.bonusDrops);
     }
     runStatsRef.current.chests.blue += slice.chests.blue;
     runStatsRef.current.chests.purple += slice.chests.purple;
@@ -209,7 +227,7 @@ export default function App() {
       ...runStatsRef.current,
       chests: { ...runStatsRef.current.chests },
     });
-  }, []);
+  }, [notifyDropGain]);
 
   const handleCompleteWheel = useCallback(() => {
     setWheelOpen(false);
@@ -230,6 +248,7 @@ export default function App() {
     setRemainingDrops(multiplier);
     setRunStats(createInitialRunStats(multiplier));
     setLogs([]);
+    setActiveBanner(null);
 
     let currentBoard: BoardCell[] = board.map((c) =>
       c ? { ...c, isNewInRound: false } : null
@@ -269,13 +288,13 @@ export default function App() {
       await sleep(fastMode ? 170 : 420);
       if (!isMountedRef.current) return;
 
-      // 2. 幸运怀表判定
+      // 2. 幸运怀表判定：先放大1.1倍+外发光并消除怀表，再弹出转盘
       if (watchIndices.length > 0) {
         setPhase('WATCH_WHEEL');
         setHighlightedCells(watchIndices);
         setHighlightKind('watch');
-        setFloatingBurstText(`怀表 ×${watchIndices.length}`);
-        setActiveCallout(`发现 ${watchIndices.length} 个幸运怀表，启动自动转盘`);
+        setFloatingBurstText(null);
+        setActiveCallout(`发现 ${watchIndices.length} 个幸运怀表，正在消除并启动转盘`);
         soundEngine.playWatchAppear();
 
         runStatsRef.current.watchHits += watchIndices.length;
@@ -285,24 +304,26 @@ export default function App() {
           chests: { ...runStatsRef.current.chests },
         });
 
-        await sleep(fastMode ? 220 : 480);
+        await sleep(fastMode ? 240 : 520);
+        if (!isMountedRef.current) return;
+
+        // Remove watches from the board BEFORE popping open the wheel (never triggers 全消)
+        currentBoard = removeWatchesFromBoard(currentBoard);
+        setBoard([...currentBoard]);
+        setHighlightedCells([]);
+        setHighlightKind('none');
+
+        await sleep(fastMode ? 180 : 340);
         if (!isMountedRef.current) return;
 
         await waitForWheel(watchIndices.length);
         if (!isMountedRef.current) return;
 
-        // Remove watches without triggering full clear
-        currentBoard = removeWatchesFromBoard(currentBoard);
-        setBoard([...currentBoard]);
-        setHighlightedCells([]);
-        setHighlightKind('none');
-        setFloatingBurstText(null);
-
         roundHighlights.push(
           `怀表×${watchIndices.length} (${currentRoundWatchNotesRef.current.join('、')})`
         );
         roundTone = 'special';
-        await sleep(fastMode ? 150 : 320);
+        await sleep(fastMode ? 100 : 200);
         if (!isMountedRef.current) return;
       }
 
@@ -316,6 +337,7 @@ export default function App() {
         runStatsRef.current.extraDropsFromLuckyEgg += luckyBonus;
 
         setRemainingDrops(remainingDropsRef.current);
+        notifyDropGain(luckyBonus);
         setRunStats({
           ...runStatsRef.current,
           chests: { ...runStatsRef.current.chests },
@@ -357,13 +379,29 @@ export default function App() {
         setHighlightKind(step.type);
 
         if (step.type === 'all-nine') {
-          setFloatingBurstText(`归位 +${step.bonusDrops}次 · 金箱×1`);
+          setActiveBanner({
+            kind: 'all-nine',
+            title: 'ALL NINE',
+            subtitle: '九色归位',
+            bonusDrops: step.bonusDrops,
+            chestTier: 'gold',
+            chestCount: step.chests.gold,
+          });
+          setFloatingBurstText(null);
           setActiveCallout(
             `归位达成！9 种彩蛋集齐 · 次数 +${step.bonusDrops} · 金色宝箱 ×1`
           );
           soundEngine.playSpecialClear();
         } else if (step.type === 'line') {
-          setFloatingBurstText(`一线×${step.lineCount} +${step.bonusDrops}次 · 紫箱×${step.chests.purple}`);
+          setActiveBanner({
+            kind: 'line',
+            title: 'TRIPLE MATCH',
+            subtitle: `一线消除 ×${step.lineCount}`,
+            bonusDrops: step.bonusDrops,
+            chestTier: 'purple',
+            chestCount: step.chests.purple,
+          });
+          setFloatingBurstText(null);
           setActiveCallout(
             `一线消除 ×${step.lineCount} · 次数 +${step.bonusDrops} · 紫色宝箱 ×${step.chests.purple}`
           );
@@ -371,26 +409,43 @@ export default function App() {
           comboStep += 1;
         } else if (step.type === 'pair') {
           const eggName = step.pattern ? EGG_MAP[step.pattern].shortName : '彩蛋';
-          setFloatingBurstText(`两消 +${step.bonusDrops}次 · 蓝箱×1`);
+          setActiveBanner({
+            kind: 'pair',
+            title: 'DOUBLE MATCH',
+            subtitle: `${eggName} · 相同两消`,
+            bonusDrops: step.bonusDrops,
+            chestTier: 'blue',
+            chestCount: step.chests.blue,
+          });
+          setFloatingBurstText(null);
           setActiveCallout(
             `相同两消（${eggName}）· 次数 +${step.bonusDrops} · 蓝色宝箱 ×1`
           );
           soundEngine.playPairClear(comboStep);
           comboStep += 1;
         } else if (step.type === 'full-clear') {
-          setFloatingBurstText(`全消 +${step.bonusDrops}次 · 紫箱×2`);
+          setActiveBanner({
+            kind: 'full-clear',
+            title: 'FULL CLEAR',
+            subtitle: '全盘清空',
+            bonusDrops: step.bonusDrops,
+            chestTier: 'purple',
+            chestCount: step.chests.purple,
+          });
+          setFloatingBurstText(null);
           setActiveCallout(
             `全消达成！棋盘清空 · 次数 +${step.bonusDrops} · 紫色宝箱 ×2`
           );
           soundEngine.playSpecialClear();
         }
 
-        await sleep(fastMode ? 200 : 520);
+        await sleep(fastMode ? 240 : 620);
         if (!isMountedRef.current) return;
 
         currentBoard = applyEliminationToBoard(currentBoard, step);
         remainingDropsRef.current += step.bonusDrops;
         runStatsRef.current.extraDropsFromElimination += step.bonusDrops;
+        notifyDropGain(step.bonusDrops);
         runStatsRef.current.chests.blue += step.chests.blue;
         runStatsRef.current.chests.purple += step.chests.purple;
         runStatsRef.current.chests.gold += step.chests.gold;
@@ -424,6 +479,7 @@ export default function App() {
         setHighlightedCells([]);
         setActiveLines([]);
         setHighlightKind('none');
+        setActiveBanner(null);
         setFloatingBurstText(null);
 
         if (step.type === 'all-nine' || step.type === 'full-clear') {
@@ -764,8 +820,8 @@ export default function App() {
           {/* Center Column: Dominant Focal Anchor (3x3 Board + Live Telemetry) */}
           <section className="lg:col-span-5 flex flex-col items-center">
             {/* Unboxed Metadata Status Line with locked height */}
-            <div className="w-full max-w-[460px] h-7 mb-3 flex items-center justify-between gap-3 text-xs text-slate-300 px-1 whitespace-nowrap overflow-hidden">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="w-full max-w-[460px] h-7 mb-3 flex items-center justify-between gap-3 text-xs text-slate-300 px-1 whitespace-nowrap">
+              <div className="flex items-center gap-2 min-w-0 overflow-hidden">
                 <span className="text-slate-400 shrink-0">状态</span>
                 <span className="font-semibold text-amber-300 truncate">{phaseLabelMap[phase]}</span>
                 <span className="text-slate-600 shrink-0" aria-hidden="true">·</span>
@@ -774,9 +830,31 @@ export default function App() {
                   {EGG_MAP[selectedLuckyEgg].shortName}
                 </span>
               </div>
-              <div className="font-mono-tabular shrink-0">
-                <span className="text-slate-400">剩余次数 </span>
-                <span className="text-base font-bold text-amber-400">{remainingDrops}</span>
+              <div className="relative font-mono-tabular shrink-0 flex items-baseline gap-1.5">
+                <span className="text-slate-400">剩余次数</span>
+                <motion.span
+                  key={dropGainNotice ? `gain-${dropGainNotice.key}` : `val-${remainingDrops}`}
+                  initial={dropGainNotice ? { scale: 1.45, color: '#34D399' } : false}
+                  animate={{ scale: 1, color: '#FBBF24' }}
+                  transition={{ duration: 0.32, ease: [0.16, 1, 0.3, 1] }}
+                  className="inline-block text-base font-bold text-amber-400 origin-center"
+                >
+                  {remainingDrops}
+                </motion.span>
+                <AnimatePresence>
+                  {dropGainNotice && (
+                    <motion.span
+                      key={dropGainNotice.key}
+                      initial={{ opacity: 0, y: 4, scale: 0.8 }}
+                      animate={{ opacity: 1, y: -16, scale: 1.05 }}
+                      exit={{ opacity: 0, y: -26 }}
+                      transition={{ duration: 0.45, ease: 'easeOut' }}
+                      className="pointer-events-none absolute right-0 top-0 text-xs font-extrabold text-emerald-300 drop-shadow-[0_1px_6px_rgba(16,185,129,0.75)]"
+                    >
+                      +{dropGainNotice.amount}
+                    </motion.span>
+                  )}
+                </AnimatePresence>
               </div>
             </div>
 
@@ -788,6 +866,8 @@ export default function App() {
               highlightKind={highlightKind}
               activeLines={activeLines}
               activeCallout={activeCallout}
+              activeBanner={activeBanner}
+              luckyEggPerHitBonus={config.luckyEggBonus}
               floatingBurstText={floatingBurstText}
               fastMode={fastMode}
             />
