@@ -105,6 +105,15 @@ export const WheelModal: React.FC<WheelModalProps> = ({
         setRotation(cumulativeRotation);
 
         const spinDuration = fastMode ? 650 : 1450;
+        const tickCount = fastMode ? 5 : 10;
+        for (let t = 0; t < tickCount; t++) {
+          const tickDelay = Math.round((spinDuration * 0.85 * t) / tickCount);
+          setTimeout(() => {
+            if (!cancelledRef.current) {
+              soundEngine.playWheelTick();
+            }
+          }, tickDelay);
+        }
         await new Promise((res) => setTimeout(res, spinDuration));
         if (cancelledRef.current) return;
 

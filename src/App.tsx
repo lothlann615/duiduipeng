@@ -102,6 +102,7 @@ export default function App() {
   >('none');
   const [activeLines, setActiveLines] = useState<[number, number, number][]>([]);
   const [activeCallout, setActiveCallout] = useState<string | null>(null);
+  const [floatingBurstText, setFloatingBurstText] = useState<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<'board' | 'probability'>('board');
   const [probReport, setProbReport] = useState<ProbabilityReport | null>(null);
@@ -264,7 +265,7 @@ export default function App() {
         chests: { ...runStatsRef.current.chests },
       });
       setActiveCallout(`第 ${roundNum} 轮：向棋盘空位投入 ${droppedCount} 个图案`);
-      soundEngine.playDrop();
+      soundEngine.playDrop(droppedCount);
       await sleep(fastMode ? 170 : 420);
       if (!isMountedRef.current) return;
 
@@ -273,6 +274,7 @@ export default function App() {
         setPhase('WATCH_WHEEL');
         setHighlightedCells(watchIndices);
         setHighlightKind('watch');
+        setFloatingBurstText(`怀表 ×${watchIndices.length}`);
         setActiveCallout(`发现 ${watchIndices.length} 个幸运怀表，启动自动转盘`);
         soundEngine.playWatchAppear();
 
@@ -294,6 +296,7 @@ export default function App() {
         setBoard([...currentBoard]);
         setHighlightedCells([]);
         setHighlightKind('none');
+        setFloatingBurstText(null);
 
         roundHighlights.push(
           `怀表×${watchIndices.length} (${currentRoundWatchNotesRef.current.join('、')})`
@@ -319,6 +322,7 @@ export default function App() {
         });
         setHighlightedCells(luckyIndices);
         setHighlightKind('lucky-egg');
+        setFloatingBurstText(luckyBonus > 0 ? `幸运 +${luckyBonus}次` : `幸运彩蛋 ×${luckyIndices.length}`);
         setActiveCallout(
           `命中 ${luckyIndices.length} 个幸运彩蛋（${EGG_MAP[selectedLuckyEgg].shortName}），额外次数 +${luckyBonus}`
         );
@@ -332,11 +336,13 @@ export default function App() {
         if (!isMountedRef.current) return;
         setHighlightedCells([]);
         setHighlightKind('none');
+        setFloatingBurstText(null);
       }
 
       // 4. 棋盘消除判定
       setPhase('ELIMINATING');
       let hasEliminatedInRound = false;
+      let comboStep = 0;
 
       while (isMountedRef.current) {
         const step = evaluateNextElimination(
@@ -351,22 +357,28 @@ export default function App() {
         setHighlightKind(step.type);
 
         if (step.type === 'all-nine') {
+          setFloatingBurstText(`归位 +${step.bonusDrops}次 · 金箱×1`);
           setActiveCallout(
             `归位达成！9 种彩蛋集齐 · 次数 +${step.bonusDrops} · 金色宝箱 ×1`
           );
           soundEngine.playSpecialClear();
         } else if (step.type === 'line') {
+          setFloatingBurstText(`一线×${step.lineCount} +${step.bonusDrops}次 · 紫箱×${step.chests.purple}`);
           setActiveCallout(
             `一线消除 ×${step.lineCount} · 次数 +${step.bonusDrops} · 紫色宝箱 ×${step.chests.purple}`
           );
-          soundEngine.playLineClear();
+          soundEngine.playLineClear(comboStep);
+          comboStep += 1;
         } else if (step.type === 'pair') {
           const eggName = step.pattern ? EGG_MAP[step.pattern].shortName : '彩蛋';
+          setFloatingBurstText(`两消 +${step.bonusDrops}次 · 蓝箱×1`);
           setActiveCallout(
             `相同两消（${eggName}）· 次数 +${step.bonusDrops} · 蓝色宝箱 ×1`
           );
-          soundEngine.playPairClear();
+          soundEngine.playPairClear(comboStep);
+          comboStep += 1;
         } else if (step.type === 'full-clear') {
+          setFloatingBurstText(`全消 +${step.bonusDrops}次 · 紫箱×2`);
           setActiveCallout(
             `全消达成！棋盘清空 · 次数 +${step.bonusDrops} · 紫色宝箱 ×2`
           );
@@ -412,6 +424,7 @@ export default function App() {
         setHighlightedCells([]);
         setActiveLines([]);
         setHighlightKind('none');
+        setFloatingBurstText(null);
 
         if (step.type === 'all-nine' || step.type === 'full-clear') {
           break;
@@ -775,6 +788,7 @@ export default function App() {
               highlightKind={highlightKind}
               activeLines={activeLines}
               activeCallout={activeCallout}
+              floatingBurstText={floatingBurstText}
               fastMode={fastMode}
             />
 

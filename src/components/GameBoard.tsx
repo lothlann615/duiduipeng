@@ -12,6 +12,7 @@ interface GameBoardProps {
   highlightKind: 'none' | 'watch' | 'lucky-egg' | 'pair' | 'line' | 'full-clear' | 'all-nine';
   activeLines: [number, number, number][];
   activeCallout: string | null;
+  floatingBurstText?: string | null;
   fastMode: boolean;
 }
 
@@ -20,10 +21,12 @@ function cellCenter(idx: number): { x: number; y: number } {
   const row = Math.floor(idx / 3);
   const col = idx % 3;
   return {
-    x: 50 + col * 100,
-    y: 50 + row * 100,
+    x: 46 + col * 104,
+    y: 46 + row * 104,
   };
 }
+
+const SPARK_ANGLES = [0, 45, 90, 135, 180, 225, 270, 315];
 
 export const GameBoard: React.FC<GameBoardProps> = ({
   board,
@@ -33,6 +36,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
   highlightKind,
   activeLines,
   activeCallout,
+  floatingBurstText,
   fastMode,
 }) => {
   const highlightSet = new Set(highlightedCells);
@@ -66,6 +70,41 @@ export const GameBoard: React.FC<GameBoardProps> = ({
     }
   };
 
+  const burstColor =
+    highlightKind === 'pair'
+      ? '#38BDF8'
+      : highlightKind === 'line'
+      ? '#C084FC'
+      : highlightKind === 'lucky-egg'
+      ? '#34D399'
+      : '#FBBF24';
+
+  const burstCoreColor =
+    highlightKind === 'pair'
+      ? '#E0F2FE'
+      : highlightKind === 'line'
+      ? '#FAF5FF'
+      : '#FFFBEB';
+
+  // Compute centroid for floating reward popup
+  const burstCentroid = (() => {
+    if (highlightKind === 'full-clear' || highlightKind === 'all-nine') {
+      return { x: 150, y: 150 };
+    }
+    if (highlightedCells.length === 0) return null;
+    let sx = 0;
+    let sy = 0;
+    for (const idx of highlightedCells) {
+      const c = cellCenter(idx);
+      sx += c.x;
+      sy += c.y;
+    }
+    return {
+      x: sx / highlightedCells.length,
+      y: sy / highlightedCells.length,
+    };
+  })();
+
   return (
     <div className="relative w-full max-w-[460px] mx-auto select-none">
       {/* Outer tactile board frame */}
@@ -77,6 +116,7 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             const isHighlighted = highlightSet.has(idx);
             const eggMeta =
               cell && cell.pattern !== 'lucky-watch' ? EGG_MAP[cell.pattern] : null;
+            const dropStagger = cell?.isNewInRound ? Math.min(idx * 0.025, 0.16) : 0;
 
             return (
               <div
@@ -100,11 +140,16 @@ export const GameBoard: React.FC<GameBoardProps> = ({
                     {cell && (
                       <motion.div
                         key={cell.uid}
-                        initial={{ scale: 0.6, opacity: 0 }}
-                        animate={{ scale: 1, opacity: 1 }}
-                        exit={{ scale: 0.5, opacity: 0 }}
+                        initial={{ scale: 0.45, y: -14, opacity: 0 }}
+                        animate={{
+                          scale: isHighlighted && (highlightKind === 'pair' || highlightKind === 'line' || highlightKind === 'all-nine') ? [1, 1.08, 1] : 1,
+                          y: 0,
+                          opacity: 1,
+                        }}
+                        exit={{ scale: 1.28, opacity: 0 }}
                         transition={{
                           duration: animDuration,
+                          delay: cell.isNewInRound ? dropStagger : 0,
                           ease: [0.16, 1, 0.3, 1],
                         }}
                         className="absolute inset-0 flex flex-col items-center justify-center p-1.5"
@@ -144,34 +189,173 @@ export const GameBoard: React.FC<GameBoardProps> = ({
             );
           })}
 
-          {/* SVG Line Overlay for 一线 */}
-          {activeLines.length > 0 && (
-            <svg
-              viewBox="0 0 300 300"
-              className="pointer-events-none absolute inset-0 w-full h-full z-10"
-              aria-hidden="true"
-            >
-              {activeLines.map((line, i) => {
-                const start = cellCenter(line[0]);
-                const end = cellCenter(line[2]);
-                return (
+          {/* Overlay Visual FX Layer (zero layout impact) */}
+          <svg
+            viewBox="0 0 300 300"
+            className="pointer-events-none absolute inset-0 w-full h-full z-20 overflow-visible"
+            aria-hidden="true"
+          >
+            {/* Pair Match Connecting Beam */}
+            {highlightKind === 'pair' && highlightedCells.length === 2 && (
+              <>
+                {(() => {
+                  const p1 = cellCenter(highlightedCells[0]);
+                  const p2 = cellCenter(highlightedCells[1]);
+                  return (
+                    <g>
+                      <motion.line
+                        x1={p1.x}
+                        y1={p1.y}
+                        x2={p2.x}
+                        y2={p2.y}
+                        stroke="#38BDF8"
+                        strokeWidth="12"
+                        strokeLinecap="round"
+                        initial={{ pathLength: 0, opacity: 0 }}
+                        animate={{ pathLength: 1, opacity: 0.45 }}
+                        transition={{ duration: fastMode ? 0.14 : 0.24 }}
+                      />
+                      <motion.line
+                        x1={p1.x}
+                        y1={p1.y}
+                        x2={p2.x}
+                        y2={p2.y}
+                        stroke="#E0F2FE"
+                        strokeWidth="4"
+                        strokeLinecap="round"
+                        initial={{ pathLength: 0, opacity: 0 }}
+                        animate={{ pathLength: 1, opacity: 0.95 }}
+                        transition={{ duration: fastMode ? 0.14 : 0.24 }}
+                      />
+                    </g>
+                  );
+                })()}
+              </>
+            )}
+
+            {/* Line Match Dual-Layer Laser Beam */}
+            {activeLines.map((line, i) => {
+              const start = cellCenter(line[0]);
+              const end = cellCenter(line[2]);
+              return (
+                <g key={`${line.join('-')}-${i}`}>
                   <motion.line
-                    key={`${line.join('-')}-${i}`}
                     x1={start.x}
                     y1={start.y}
                     x2={end.x}
                     y2={end.y}
                     stroke="#A855F7"
-                    strokeWidth="8"
+                    strokeWidth="16"
                     strokeLinecap="round"
                     initial={{ pathLength: 0, opacity: 0 }}
-                    animate={{ pathLength: 1, opacity: 0.9 }}
-                    transition={{ duration: fastMode ? 0.16 : 0.28 }}
+                    animate={{ pathLength: 1, opacity: 0.45 }}
+                    transition={{ duration: fastMode ? 0.14 : 0.24 }}
                   />
+                  <motion.line
+                    x1={start.x}
+                    y1={start.y}
+                    x2={end.x}
+                    y2={end.y}
+                    stroke="#FAF5FF"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    initial={{ pathLength: 0, opacity: 0 }}
+                    animate={{ pathLength: 1, opacity: 0.98 }}
+                    transition={{ duration: fastMode ? 0.14 : 0.24 }}
+                  />
+                </g>
+              );
+            })}
+
+            {/* Shockwave Ring for Full Clear / All Nine */}
+            {(highlightKind === 'full-clear' || highlightKind === 'all-nine') && (
+              <g>
+                <motion.circle
+                  cx={150}
+                  cy={150}
+                  r={24}
+                  fill="none"
+                  stroke={highlightKind === 'all-nine' ? '#FBBF24' : '#C084FC'}
+                  strokeWidth="8"
+                  initial={{ scale: 0.2, opacity: 0.95 }}
+                  animate={{ scale: 5.8, opacity: 0 }}
+                  transition={{ duration: fastMode ? 0.22 : 0.48, ease: 'easeOut' }}
+                  style={{ transformOrigin: '150px 150px' }}
+                />
+                <motion.circle
+                  cx={150}
+                  cy={150}
+                  r={18}
+                  fill="none"
+                  stroke="#FFFBEB"
+                  strokeWidth="3"
+                  initial={{ scale: 0.2, opacity: 0.9 }}
+                  animate={{ scale: 4.8, opacity: 0 }}
+                  transition={{ duration: fastMode ? 0.2 : 0.42, delay: 0.05, ease: 'easeOut' }}
+                  style={{ transformOrigin: '150px 150px' }}
+                />
+              </g>
+            )}
+
+            {/* Burst Rings + Starburst Particles on Highlighted Cells */}
+            {highlightKind !== 'none' &&
+              highlightedCells.map((cellIdx) => {
+                const c = cellCenter(cellIdx);
+                return (
+                  <g key={`fx-${highlightKind}-${cellIdx}`}>
+                    <motion.circle
+                      cx={c.x}
+                      cy={c.y}
+                      r={14}
+                      fill="none"
+                      stroke={burstColor}
+                      strokeWidth="4"
+                      initial={{ scale: 0.4, opacity: 0.95 }}
+                      animate={{ scale: 2.8, opacity: 0 }}
+                      transition={{ duration: fastMode ? 0.18 : 0.42, ease: 'easeOut' }}
+                      style={{ transformOrigin: `${c.x}px ${c.y}px` }}
+                    />
+                    {SPARK_ANGLES.map((deg) => {
+                      const rad = (deg * Math.PI) / 180;
+                      const dx = Math.cos(rad) * 34;
+                      const dy = Math.sin(rad) * 34;
+                      return (
+                        <motion.circle
+                          key={deg}
+                          cx={c.x}
+                          cy={c.y}
+                          r={3.2}
+                          fill={deg % 90 === 0 ? burstCoreColor : burstColor}
+                          initial={{ x: 0, y: 0, scale: 1.2, opacity: 1 }}
+                          animate={{ x: dx, y: dy, scale: 0.1, opacity: 0 }}
+                          transition={{ duration: fastMode ? 0.18 : 0.4, ease: 'easeOut' }}
+                        />
+                      );
+                    })}
+                  </g>
                 );
               })}
-            </svg>
-          )}
+          </svg>
+
+          {/* Floating Reward Pop Callout at Centroid */}
+          <AnimatePresence>
+            {floatingBurstText && burstCentroid && (
+              <motion.div
+                key={floatingBurstText + '-' + highlightKind}
+                initial={{ opacity: 0, y: 8, scale: 0.85 }}
+                animate={{ opacity: 1, y: -14, scale: 1 }}
+                exit={{ opacity: 0, y: -26 }}
+                transition={{ duration: fastMode ? 0.16 : 0.28 }}
+                style={{
+                  left: `${(burstCentroid.x / 300) * 100}%`,
+                  top: `${(burstCentroid.y / 300) * 100}%`,
+                }}
+                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 z-30 px-2.5 py-1 rounded-lg bg-slate-950/90 border border-amber-400/70 text-xs font-bold text-amber-300 shadow-lg whitespace-nowrap font-mono-tabular"
+              >
+                {floatingBurstText}
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
 
         {/* Fixed-height callout slot below grid so layout never shifts */}
