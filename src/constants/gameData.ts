@@ -88,7 +88,7 @@ export const EGG_MAP = Object.fromEntries(
   EGG_DEFINITIONS.map((egg) => [egg.id, egg])
 ) as Record<EggDefinition['id'], EggDefinition>;
 
-export const MULTIPLIER_OPTIONS: MultiplierOption[] = [1, 10, 30, 50];
+export const MULTIPLIER_OPTIONS: MultiplierOption[] = ['fill', 10, 30, 50];
 
 // 3x3 board winning lines: 3 rows, 3 cols, 2 diagonals
 export const WINNING_LINES: [number, number, number][] = [
@@ -236,6 +236,10 @@ export const DEFAULT_CONFIG: GameConfig = {
   allNineBonus: 5,
   luckyEggBonus: 1,
   watchProbability: 6,
+  luckyEggAssistRate: 5,
+  lineAssistRate: 18,
+  fullClearAssistRate: 15,
+  allNineAssistRate: 6,
   wheelSlices: WHEEL_SLICES,
 };
 

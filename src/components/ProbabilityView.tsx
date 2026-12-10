@@ -42,7 +42,9 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
       : report.emptyStartResults
     : [];
 
-  const keyRows = rows.filter((r) => [1, 10, 50].includes(r.multiplier));
+  const keyRows = rows.filter(
+    (r) => r.multiplier === 'fill' || r.multiplier === 10 || r.multiplier === 50
+  );
   const equalSpendRows: EqualSpendStrategyResult[] = (report?.equalSpendResults ?? []).filter(
     (r) => r.budget === selectedBudget
   );
@@ -119,7 +121,7 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
       <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 overflow-hidden">
         <div className="px-6 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
           <h2 className="text-base font-bold text-slate-100">
-            单抽 / 十连 / 三十连 / 五十连触发概率与预计耗时
+            补全 / 十连 / 三十连 / 五十连触发概率与预计耗时
           </h2>
           <span className="text-xs text-slate-400">
             {boardMode === 'carryOver'
@@ -161,7 +163,10 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
                       {row.label}
                     </td>
                     <td className="py-4 px-4 font-mono-tabular text-slate-200 whitespace-nowrap">
-                      {row.avgTotalDrops.toFixed(2)} 次
+                      <div>{row.avgTotalDrops.toFixed(2)} 次</div>
+                      <div className="text-[11px] text-amber-300/90">
+                        均幸运蛋 {row.luckyEggAvgCount.toFixed(1)} 个
+                      </div>
                     </td>
                     <td className="py-4 px-4 font-mono-tabular whitespace-nowrap">
                       <div className="font-bold text-sky-300">{formatPct(row.pairTriggerRate)}</div>
@@ -220,7 +225,7 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
               同等彩蛋币投入策略期望对比（连续游玩稳态）
             </h2>
             <p className="text-xs text-slate-400 mt-0.5">
-              对比花费相同数量彩蛋币时，分多次单抽与高倍率连抽在消除期望、宝箱产出和耗时上的差异
+              对比相近预算下，连续「补全」与高倍率连抽在消除期望、宝箱产出和耗时上的差异
             </p>
           </div>
 
@@ -260,7 +265,10 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
               {equalSpendRows.map((row) => (
                 <tr key={row.strategyLabel} className="hover:bg-[#0B1526]/50 transition-colors">
                   <td className="py-3.5 px-5 font-bold text-slate-100 whitespace-nowrap">
-                    {row.strategyLabel}
+                    <div>{row.strategyLabel}</div>
+                    <div className="text-[11px] font-normal text-slate-400 font-mono-tabular">
+                      实花 {row.avgBaseCost.toFixed(1)} 币
+                    </div>
                   </td>
                   <td className="py-3.5 px-4 font-mono-tabular text-slate-200 whitespace-nowrap">
                     {row.avgTotalDrops.toFixed(2)} 次
@@ -375,7 +383,9 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
       {/* Active Config Footnote */}
       <div className="rounded-2xl bg-[#132238]/80 border border-slate-800 px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 text-xs text-slate-400">
         <div>
-          普通模式预计耗时按当前演示节拍计算（投放 0.42s · 怀表转盘约 3.0s/次 · 幸运彩蛋 0.48s · 消除 0.52s~0.74s · 轮间 0.2s，不含手动点击等待）
+          当前潜规则：幸运彩蛋 {config.luckyEggAssistRate}% · 一线 {config.lineAssistRate}% · 全消 {config.fullClearAssistRate}% · 归位 {config.allNineAssistRate}%
+          <span className="mx-2 text-slate-600" aria-hidden="true">·</span>
+          普通模式预计耗时按当前演示节拍估算（含转盘与动画）
         </div>
         {report && (
           <div className="font-mono-tabular text-slate-500">

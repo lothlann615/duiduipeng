@@ -21,7 +21,11 @@ type NumericConfigKey =
   | 'fullClearBonus'
   | 'allNineBonus'
   | 'luckyEggBonus'
-  | 'watchProbability';
+  | 'watchProbability'
+  | 'luckyEggAssistRate'
+  | 'lineAssistRate'
+  | 'fullClearAssistRate'
+  | 'allNineAssistRate';
 
 interface BonusField {
   key: NumericConfigKey;
@@ -73,12 +77,47 @@ const BONUS_FIELDS: BonusField[] = [
     max: 10,
     unit: '次',
   },
+];
+
+const PROBABILITY_FIELDS: BonusField[] = [
   {
     key: 'watchProbability',
     label: '幸运怀表出现概率',
     description: '每次投入图案时出现幸运怀表的概率（其余概率均分给 9 种彩蛋）',
     min: 0,
     max: 25,
+    unit: '%',
+  },
+  {
+    key: 'luckyEggAssistRate',
+    label: '幸运彩蛋出现辅助（潜规则）',
+    description: '投入非怀表图案时，将其他彩蛋转化为当前选定幸运彩蛋的辅助概率（设为 0% 即均匀 1/9）',
+    min: 0,
+    max: 80,
+    unit: '%',
+  },
+  {
+    key: 'lineAssistRate',
+    label: '一线辅助概率（潜规则）',
+    description: '本轮有可成线空位时，按该概率引导凑出 1 条三连一线（设为 0% 即纯随机）',
+    min: 0,
+    max: 80,
+    unit: '%',
+  },
+  {
+    key: 'fullClearAssistRate',
+    label: '全消辅助概率（潜规则）',
+    description: '棋盘具备成对/一线清盘条件时，按该概率引导配对出整盘全消',
+    min: 0,
+    max: 80,
+    unit: '%',
+  },
+  {
+    key: 'allNineAssistRate',
+    label: '归位辅助概率（潜规则）',
+    description: '本轮可将棋盘填满 9 个彩蛋且无重复时，按该概率引导凑齐 9 种不同彩蛋',
+    min: 0,
+    max: 80,
     unit: '%',
   },
 ];
@@ -90,7 +129,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
   onSave,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'basic' | 'wheel'>('basic');
+  const [activeTab, setActiveTab] = useState<'basic' | 'assist' | 'wheel'>('basic');
   const [draft, setDraft] = useState<GameConfig>(config);
 
   useEffect(() => {
@@ -217,28 +256,39 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
 
         {/* Segmented Tab Control */}
         <div className="px-6 pt-4">
-          <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#0B1526] border border-slate-800">
+          <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#0B1526] border border-slate-800">
             <button
               type="button"
               onClick={() => setActiveTab('basic')}
-              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 activeTab === 'basic'
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              基础消除与怀表概率
+              基础消除次数
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('assist')}
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                activeTab === 'assist'
+                  ? 'bg-amber-500 text-slate-950'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              潜规则与怀表率
             </button>
             <button
               type="button"
               onClick={() => setActiveTab('wheel')}
-              className={`py-2 px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+              className={`py-2 px-2 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                 activeTab === 'wheel'
                   ? 'bg-amber-500 text-slate-950'
                   : 'text-slate-300 hover:text-white'
               }`}
             >
-              幸运怀表转盘奖励（{draft.wheelSlices.length} 项）
+              怀表转盘（{draft.wheelSlices.length} 项）
             </button>
           </div>
         </div>
@@ -298,6 +348,85 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                   </div>
                 );
               })}
+            </div>
+          ) : activeTab === 'assist' ? (
+            <div className="space-y-4">
+              <div className="rounded-xl bg-[#0B1526]/80 border border-slate-800 px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <span className="text-slate-400">
+                  辅助优先级：归位 → 全消 → 一线；关闭全部辅助即回归纯粹均匀随机。
+                </span>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      luckyEggAssistRate: 0,
+                      lineAssistRate: 0,
+                      fullClearAssistRate: 0,
+                      allNineAssistRate: 0,
+                    }))
+                  }
+                  className="px-2.5 py-1 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                >
+                  全部设为 0%（纯随机）
+                </button>
+              </div>
+
+              <div className="divide-y divide-slate-800/80">
+                {PROBABILITY_FIELDS.map((field) => {
+                  const val = draft[field.key];
+                  const effectiveLuckyPct = (
+                    (100 - draft.watchProbability) *
+                    (1 / 9 + (8 / 9) * (draft.luckyEggAssistRate / 100))
+                  ).toFixed(1);
+                  return (
+                    <div
+                      key={field.key}
+                      className="py-3.5 first:pt-0 last:pb-0 flex items-center justify-between gap-4"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-sm font-semibold text-slate-100">
+                          {field.label}
+                        </div>
+                        <div className="text-xs text-slate-400 mt-0.5">
+                          {field.key === 'luckyEggAssistRate'
+                            ? `${field.description}；当前单格综合出率约 ${effectiveLuckyPct}%`
+                            : field.description}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          disabled={disabled || val <= field.min}
+                          onClick={() =>
+                            updateBasicValue(field.key, val - 1, field.min, field.max)
+                          }
+                          className="w-9 h-9 rounded-lg bg-[#0B1526] border border-slate-700 text-slate-200 hover:bg-slate-800 disabled:opacity-40 font-semibold transition-colors"
+                          aria-label={`减少${field.label}`}
+                        >
+                          −
+                        </button>
+                        <div className="w-16 text-center font-mono-tabular text-sm font-bold text-amber-300">
+                          {val}%
+                        </div>
+                        <button
+                          type="button"
+                          disabled={disabled || val >= field.max}
+                          onClick={() =>
+                            updateBasicValue(field.key, val + 1, field.min, field.max)
+                          }
+                          className="w-9 h-9 rounded-lg bg-[#0B1526] border border-slate-700 text-slate-200 hover:bg-slate-800 disabled:opacity-40 font-semibold transition-colors"
+                          aria-label={`增加${field.label}`}
+                        >
+                          +
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
             </div>
           ) : (
             <div className="space-y-4">

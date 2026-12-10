@@ -271,7 +271,6 @@ export default function App() {
   const isRunning = phase !== 'IDLE' && phase !== 'ROUND_SUMMARY';
 
   const handleSkipAnimation = useCallback(() => {
-    if (runStatsRef.current.baseDrops <= 1) return;
     skipRunRef.current = true;
     setHighlightedCells([]);
     setActiveLines([]);
@@ -283,14 +282,17 @@ export default function App() {
 
   const startSimulation = async () => {
     if (phase !== 'IDLE') return;
-    if (coins < multiplier) return;
+    const occupiedCount = board.filter((c) => c !== null).length;
+    const startDrops =
+      multiplier === 'fill' ? Math.max(0, 9 - occupiedCount) : multiplier;
+    if (startDrops <= 0 || coins < startDrops) return;
 
     skipRunRef.current = false;
-    setCoins((prev) => prev - multiplier);
-    remainingDropsRef.current = multiplier;
-    runStatsRef.current = createInitialRunStats(multiplier);
-    setRemainingDrops(multiplier);
-    setRunStats(createInitialRunStats(multiplier));
+    setCoins((prev) => prev - startDrops);
+    remainingDropsRef.current = startDrops;
+    runStatsRef.current = createInitialRunStats(startDrops);
+    setRemainingDrops(startDrops);
+    setRunStats(createInitialRunStats(startDrops));
     setLogs([]);
     setActiveBanner(null);
 
@@ -322,7 +324,8 @@ export default function App() {
       const { nextBoard, droppedCount, watchIndices } = performRoundDrop(
         currentBoard,
         remainingDropsRef.current,
-        config
+        config,
+        selectedLuckyEgg
       );
 
       if (droppedCount === 0) {
@@ -622,41 +625,6 @@ export default function App() {
       gold: prev.gold + runStatsRef.current.chests.gold,
     }));
 
-    // 单抽不弹结算弹窗，直接回到待命状态并在底部提示栏展示结果
-    if (runStatsRef.current.baseDrops === 1) {
-      const {
-        chests,
-        totalDrops,
-        pairCount,
-        lineCount,
-        fullClearCount,
-        allNineCount,
-        luckyEggHits,
-        watchHits,
-      } = runStatsRef.current;
-      const chestParts: string[] = [];
-      if (chests.blue > 0) chestParts.push(`蓝箱×${chests.blue}`);
-      if (chests.purple > 0) chestParts.push(`紫箱×${chests.purple}`);
-      if (chests.gold > 0) chestParts.push(`金箱×${chests.gold}`);
-      const hasEvent =
-        chestParts.length > 0 ||
-        luckyEggHits > 0 ||
-        watchHits > 0 ||
-        pairCount > 0 ||
-        lineCount > 0 ||
-        fullClearCount > 0 ||
-        allNineCount > 0;
-      setActiveCallout(
-        hasEvent
-          ? `单抽完成（共投入 ${totalDrops} 次）${
-              chestParts.length > 0 ? ` · 获得 ${chestParts.join(' ')}` : ''
-            }`
-          : '单抽完成 · 未触发消除，图案已保留'
-      );
-      setPhase('IDLE');
-      return;
-    }
-
     setActiveCallout(null);
     setPhase('ROUND_SUMMARY');
     soundEngine.playSummary();
@@ -689,7 +657,9 @@ export default function App() {
   };
 
   const remainingBoardCount = board.filter((c) => c !== null).length;
-  const insufficientCoins = coins < multiplier;
+  const fillNeededDrops = Math.max(0, 9 - remainingBoardCount);
+  const effectiveCost = multiplier === 'fill' ? fillNeededDrops : multiplier;
+  const insufficientCoins = coins < effectiveCost;
 
   return (
     <div className="relative min-h-screen bg-[#0B1526] text-slate-100 flex flex-col">
@@ -881,8 +851,12 @@ export default function App() {
 
               <div>
                 <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
-                  <span>选择投入倍率</span>
-                  <span className="font-mono-tabular">消耗 {multiplier} 彩蛋币</span>
+                  <span>选择投入方式</span>
+                  <span className="font-mono-tabular">
+                    {multiplier === 'fill'
+                      ? `补齐 9 格 · 消耗 ${fillNeededDrops} 彩蛋币`
+                      : `消耗 ${multiplier} 彩蛋币`}
+                  </span>
                 </div>
                 <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#0B1526] border border-slate-800">
                   {MULTIPLIER_OPTIONS.map((opt) => (
@@ -897,7 +871,7 @@ export default function App() {
                           : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
                       } disabled:opacity-50`}
                     >
-                      ×{opt}
+                      {opt === 'fill' ? '补全' : `×${opt}`}
                     </button>
                   ))}
                 </div>
@@ -934,17 +908,21 @@ export default function App() {
               <div className="flex items-center gap-2.5">
                 <button
                   type="button"
-                  disabled={isRunning || insufficientCoins}
+                  disabled={isRunning || insufficientCoins || effectiveCost <= 0}
                   onClick={startSimulation}
                   className="flex-1 py-3.5 px-4 rounded-xl text-sm font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:bg-slate-700 disabled:text-slate-400 transition-colors shadow-lg whitespace-nowrap"
                 >
                   {isRunning
                     ? `投入进行中 · 剩余 ${remainingDrops} 次`
+                    : effectiveCost <= 0
+                    ? '棋盘已满'
                     : insufficientCoins
-                    ? `彩蛋币不足（需 ${multiplier}）`
+                    ? `彩蛋币不足（需 ${effectiveCost}）`
+                    : multiplier === 'fill'
+                    ? `补全开局（补 ${effectiveCost} 格 · 耗 ${effectiveCost} 币）`
                     : `开始投入 ×${multiplier}（消耗 ${multiplier} 币）`}
                 </button>
-                {isRunning && runStats.baseDrops > 1 ? (
+                {isRunning ? (
                   <button
                     type="button"
                     onClick={handleSkipAnimation}
@@ -1141,6 +1119,12 @@ export default function App() {
                     {config.watchProbability}%
                   </span>
                 </div>
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">潜规则辅助率</span>
+                  <span className="font-mono-tabular font-semibold text-purple-300">
+                    蛋{config.luckyEggAssistRate}% · 线{config.lineAssistRate}% · 全{config.fullClearAssistRate}% · 归{config.allNineAssistRate}%
+                  </span>
+                </div>
                 <div className="flex items-center justify-between pt-1">
                   <span className="text-slate-400">怀表转盘奖项</span>
                   <span className="font-mono-tabular font-semibold text-slate-200">
@@ -1180,7 +1164,7 @@ export default function App() {
         fastMode={fastMode}
         onEachSpinReward={handleEachWheelReward}
         onCompleteAll={handleCompleteWheel}
-        onSkipRun={runStats.baseDrops > 1 ? handleSkipAnimation : undefined}
+        onSkipRun={isRunning ? handleSkipAnimation : undefined}
       />
 
       <ConfigModal

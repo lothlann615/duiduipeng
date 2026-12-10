@@ -38,7 +38,7 @@ export const RulesModal: React.FC<RulesModalProps> = ({ isOpen, config, onClose 
             <h3 className="text-base font-bold text-amber-300 mb-1.5">01. 投入与幸运彩蛋</h3>
             <ul className="space-y-1.5 list-disc pl-5 text-slate-300">
               <li>棋盘为 3×3 九宫格，投入图案包含 9 种彩蛋与 1 种幸运怀表（出现概率 {config.watchProbability}%）。</li>
-              <li>每次开始前需选定 1 种幸运彩蛋（投入过程中不可更换）。支持 ×1、×10、×30、×50 倍率投入，消耗对应数量彩蛋币。</li>
+              <li>每次开始前需选定 1 种幸运彩蛋（投入过程中不可更换）。支持「补全」（补齐棋盘上所有空位至 9 格，消耗对应空位数彩蛋币）及 ×10、×30、×50 倍率投入；可在「奖励配置」中自由调整潜规则辅助概率。</li>
               <li>每轮投入数量取「当前剩余次数 n」与「棋盘空位数」的较小值，投入后 n 减少对应次数。</li>
             </ul>
           </section>

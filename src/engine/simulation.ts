@@ -69,6 +69,334 @@ export function rollWheelSlice(
   return { slice: activeSlices[0], index: 0 };
 }
 
+const EGG_INDEX_MAP = new Map<EggId, number>(
+  EGG_DEFINITIONS.map((egg, idx) => [egg.id, idx])
+);
+
+function shuffleIntPrefix(arr: Int8Array, len: number): void {
+  for (let i = len - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = arr[i];
+    arr[i] = arr[j];
+    arr[j] = tmp;
+  }
+}
+
+function rollBiasedEgg(luckyEggIdx: number, luckyAssistRate: number): number {
+  const egg = Math.floor(Math.random() * 9);
+  if (
+    luckyAssistRate > 0 &&
+    luckyEggIdx >= 0 &&
+    luckyEggIdx < 9 &&
+    egg !== luckyEggIdx &&
+    Math.random() * 100 < luckyAssistRate
+  ) {
+    return luckyEggIdx;
+  }
+  return egg;
+}
+
+/**
+ * Shared round-drop engine used identically by live gameplay and Monte Carlo benchmarks.
+ * Applies watchProbability independently, then evaluates configurable assist rates
+ * (归位 -> 全消 -> 一线) with luckyEggAssistRate-weighted random fallback.
+ */
+function dropRoundIntoIntBoard(
+  board: Int8Array,
+  remainingDrops: number,
+  config: GameConfig,
+  luckyEggIdx: number,
+  emptyBuf: Int8Array,
+  eggPosBuf: Int8Array,
+  assignBuf: Int8Array
+): number {
+  let emptyCount = 0;
+  for (let i = 0; i < 9; i++) {
+    if (board[i] === -1) {
+      emptyBuf[emptyCount++] = i;
+    }
+  }
+  if (emptyCount === 0 || remainingDrops <= 0) return 0;
+
+  const dropCount = remainingDrops < emptyCount ? remainingDrops : emptyCount;
+  for (let i = 0; i < dropCount; i++) {
+    const j = i + Math.floor(Math.random() * (emptyCount - i));
+    const tmp = emptyBuf[i];
+    emptyBuf[i] = emptyBuf[j];
+    emptyBuf[j] = tmp;
+  }
+
+  const watchProb = config.watchProbability;
+  let eggSlotCount = 0;
+  let watchCount = 0;
+  for (let i = 0; i < dropCount; i++) {
+    const pos = emptyBuf[i];
+    if (Math.random() * 100 < watchProb) {
+      board[pos] = 9;
+      watchCount += 1;
+    } else {
+      eggPosBuf[eggSlotCount++] = pos;
+    }
+  }
+
+  if (eggSlotCount === 0) return dropCount;
+
+  // Analyze pre-existing eggs on board (positions not in newly chosen slots)
+  let newMask = 0;
+  for (let i = 0; i < dropCount; i++) {
+    newMask |= 1 << emptyBuf[i];
+  }
+
+  let existingCount = 0;
+  let existingMask = 0;
+  let existingHasWatch = false;
+  let allExistingDistinct = true;
+  for (let i = 0; i < 9; i++) {
+    if ((newMask & (1 << i)) !== 0) continue;
+    const v = board[i];
+    if (v === 9) {
+      existingHasWatch = true;
+    } else if (v >= 0 && v < 9) {
+      existingCount += 1;
+      const bit = 1 << v;
+      if ((existingMask & bit) !== 0) {
+        allExistingDistinct = false;
+      }
+      existingMask |= bit;
+    }
+  }
+
+  let eggPosMask = 0;
+  for (let i = 0; i < eggSlotCount; i++) {
+    eggPosMask |= 1 << eggPosBuf[i];
+  }
+
+  const luckyAssistRate = config.luckyEggAssistRate ?? 0;
+  const allNineRate = config.allNineAssistRate ?? 0;
+  const fullClearRate = config.fullClearAssistRate ?? 0;
+  const lineRate = config.lineAssistRate ?? 0;
+
+  // 1. 归位辅助 (All Nine Assist)
+  if (
+    allNineRate > 0 &&
+    watchCount === 0 &&
+    !existingHasWatch &&
+    allExistingDistinct &&
+    existingCount + eggSlotCount === 9 &&
+    Math.random() * 100 < allNineRate
+  ) {
+    let idx = 0;
+    for (let e = 0; e < 9; e++) {
+      if ((existingMask & (1 << e)) === 0) {
+        assignBuf[idx++] = e;
+      }
+    }
+    shuffleIntPrefix(assignBuf, idx);
+    for (let i = 0; i < eggSlotCount; i++) {
+      board[eggPosBuf[i]] = assignBuf[i];
+    }
+    return dropCount;
+  }
+
+  // 2. 全消辅助 (Full Clear Assist)
+  if (fullClearRate > 0 && allExistingDistinct && !existingHasWatch) {
+    const totalAfter = existingCount + eggSlotCount;
+
+    if (totalAfter >= 2 && totalAfter % 2 === 0 && eggSlotCount >= existingCount) {
+      if (Math.random() * 100 < fullClearRate) {
+        let idx = 0;
+        for (let e = 0; e < 9; e++) {
+          if ((existingMask & (1 << e)) !== 0) {
+            assignBuf[idx++] = e;
+          }
+        }
+        const pairsNeeded = (eggSlotCount - existingCount) / 2;
+        if (pairsNeeded > 0) {
+          const avail = new Int8Array(9);
+          let availCount = 0;
+          for (let e = 0; e < 9; e++) {
+            if ((existingMask & (1 << e)) === 0) {
+              avail[availCount++] = e;
+            }
+          }
+          shuffleIntPrefix(avail, availCount);
+          for (let p = 0; p < pairsNeeded; p++) {
+            const pe = avail[p];
+            assignBuf[idx++] = pe;
+            assignBuf[idx++] = pe;
+          }
+        }
+        shuffleIntPrefix(assignBuf, idx);
+        for (let i = 0; i < eggSlotCount; i++) {
+          board[eggPosBuf[i]] = assignBuf[i];
+        }
+        return dropCount;
+      }
+    } else if (totalAfter === 9 && eggSlotCount >= 3) {
+      const eligibleLines: number[] = [];
+      for (let l = 0; l < 8; l++) {
+        const [a, b, c] = WINNING_LINES[l];
+        const cells = [a, b, c];
+        let lineEgg = -1;
+        let newInLine = 0;
+        let ok = true;
+        for (let k = 0; k < 3; k++) {
+          const pos = cells[k];
+          if ((eggPosMask & (1 << pos)) !== 0) {
+            newInLine += 1;
+          } else {
+            const v = board[pos];
+            if (v < 0 || v >= 9) {
+              ok = false;
+              break;
+            }
+            if (lineEgg === -1) lineEgg = v;
+            else if (lineEgg !== v) {
+              ok = false;
+              break;
+            }
+          }
+        }
+        if (!ok || newInLine === 0) continue;
+        const existingOnLine = 3 - newInLine;
+        const remExisting = existingCount - existingOnLine;
+        if (remExisting <= 3) {
+          eligibleLines.push(l);
+        }
+      }
+
+      if (eligibleLines.length > 0 && Math.random() * 100 < fullClearRate) {
+        const chosenLineIdx =
+          eligibleLines[Math.floor(Math.random() * eligibleLines.length)];
+        const [la, lb, lc] = WINNING_LINES[chosenLineIdx];
+        const lineMask = (1 << la) | (1 << lb) | (1 << lc);
+
+        let lineEgg = -1;
+        if (board[la] >= 0 && board[la] < 9) lineEgg = board[la];
+        else if (board[lb] >= 0 && board[lb] < 9) lineEgg = board[lb];
+        else if (board[lc] >= 0 && board[lc] < 9) lineEgg = board[lc];
+        else {
+          const avail = new Int8Array(9);
+          let availCount = 0;
+          for (let e = 0; e < 9; e++) {
+            if ((existingMask & (1 << e)) === 0) avail[availCount++] = e;
+          }
+          lineEgg = avail[Math.floor(Math.random() * availCount)];
+        }
+
+        const remPos = new Int8Array(9);
+        let remPosCount = 0;
+        for (let i = 0; i < eggSlotCount; i++) {
+          const pos = eggPosBuf[i];
+          if ((lineMask & (1 << pos)) !== 0) {
+            board[pos] = lineEgg;
+          } else {
+            remPos[remPosCount++] = pos;
+          }
+        }
+
+        let remExistMask = 0;
+        let remExistCount = 0;
+        for (let i = 0; i < 9; i++) {
+          if ((lineMask & (1 << i)) === 0 && board[i] >= 0 && board[i] < 9) {
+            remExistMask |= 1 << board[i];
+            remExistCount += 1;
+          }
+        }
+
+        let idx = 0;
+        for (let e = 0; e < 9; e++) {
+          if ((remExistMask & (1 << e)) !== 0) {
+            assignBuf[idx++] = e;
+          }
+        }
+        const pairsNeeded = (remPosCount - remExistCount) / 2;
+        if (pairsNeeded > 0) {
+          const avail = new Int8Array(9);
+          let availCount = 0;
+          for (let e = 0; e < 9; e++) {
+            if (e !== lineEgg && (remExistMask & (1 << e)) === 0) {
+              avail[availCount++] = e;
+            }
+          }
+          shuffleIntPrefix(avail, availCount);
+          for (let p = 0; p < pairsNeeded; p++) {
+            const pe = avail[p];
+            assignBuf[idx++] = pe;
+            assignBuf[idx++] = pe;
+          }
+        }
+        shuffleIntPrefix(assignBuf, idx);
+        for (let i = 0; i < remPosCount; i++) {
+          board[remPos[i]] = assignBuf[i];
+        }
+        return dropCount;
+      }
+    }
+  }
+
+  // 3. 一线辅助 (Line Assist)
+  if (lineRate > 0) {
+    const eligibleLines: number[] = [];
+    for (let l = 0; l < 8; l++) {
+      const [a, b, c] = WINNING_LINES[l];
+      const cells = [a, b, c];
+      let lineEgg = -1;
+      let newInLine = 0;
+      let ok = true;
+      for (let k = 0; k < 3; k++) {
+        const pos = cells[k];
+        if ((eggPosMask & (1 << pos)) !== 0) {
+          newInLine += 1;
+        } else {
+          const v = board[pos];
+          if (v < 0 || v >= 9) {
+            ok = false;
+            break;
+          }
+          if (lineEgg === -1) lineEgg = v;
+          else if (lineEgg !== v) {
+            ok = false;
+            break;
+          }
+        }
+      }
+      if (ok && newInLine > 0) {
+        eligibleLines.push(l);
+      }
+    }
+
+    if (eligibleLines.length > 0 && Math.random() * 100 < lineRate) {
+      const chosenLineIdx =
+        eligibleLines[Math.floor(Math.random() * eligibleLines.length)];
+      const [la, lb, lc] = WINNING_LINES[chosenLineIdx];
+      const lineMask = (1 << la) | (1 << lb) | (1 << lc);
+
+      let lineEgg = -1;
+      if (board[la] >= 0 && board[la] < 9) lineEgg = board[la];
+      else if (board[lb] >= 0 && board[lb] < 9) lineEgg = board[lb];
+      else if (board[lc] >= 0 && board[lc] < 9) lineEgg = board[lc];
+      else lineEgg = rollBiasedEgg(luckyEggIdx, luckyAssistRate);
+
+      for (let i = 0; i < eggSlotCount; i++) {
+        const pos = eggPosBuf[i];
+        if ((lineMask & (1 << pos)) !== 0) {
+          board[pos] = lineEgg;
+        } else {
+          board[pos] = rollBiasedEgg(luckyEggIdx, luckyAssistRate);
+        }
+      }
+      return dropCount;
+    }
+  }
+
+  // 4. Random fallback (with optional lucky-egg assist bias)
+  for (let i = 0; i < eggSlotCount; i++) {
+    board[eggPosBuf[i]] = rollBiasedEgg(luckyEggIdx, luckyAssistRate);
+  }
+  return dropCount;
+}
+
 /**
  * Drops patterns into empty slots on the board.
  * Drop count = min(remainingDrops, emptySlots.length).
@@ -76,36 +404,54 @@ export function rollWheelSlice(
 export function performRoundDrop(
   board: BoardCell[],
   remainingDrops: number,
-  config: GameConfig
+  config: GameConfig,
+  selectedLuckyEgg?: EggId
 ): {
   nextBoard: BoardCell[];
   droppedIndices: number[];
   droppedCount: number;
   watchIndices: number[];
 } {
-  const emptyIndices: number[] = [];
+  const intBoard = new Int8Array(9).fill(-1);
   for (let i = 0; i < 9; i++) {
-    if (board[i] === null) {
-      emptyIndices.push(i);
+    const cell = board[i];
+    if (!cell) continue;
+    if (cell.pattern === 'lucky-watch') {
+      intBoard[i] = 9;
+    } else {
+      intBoard[i] = EGG_INDEX_MAP.get(cell.pattern) ?? -1;
     }
   }
 
-  const dropCount = Math.min(remainingDrops, emptyIndices.length);
-  // Shuffle empty indices so partial drops distribute naturally across the 3x3 grid
-  const shuffled = [...emptyIndices];
-  for (let i = shuffled.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
-  }
-  const chosenIndices = shuffled.slice(0, dropCount).sort((a, b) => a - b);
+  const luckyEggIdx = selectedLuckyEgg
+    ? EGG_INDEX_MAP.get(selectedLuckyEgg) ?? 0
+    : 0;
+  const emptyBuf = new Int8Array(9);
+  const eggPosBuf = new Int8Array(9);
+  const assignBuf = new Int8Array(9);
 
-  const nextBoard = board.map((cell) =>
+  const dropCount = dropRoundIntoIntBoard(
+    intBoard,
+    remainingDrops,
+    config,
+    luckyEggIdx,
+    emptyBuf,
+    eggPosBuf,
+    assignBuf
+  );
+
+  const chosenIndices = Array.from(emptyBuf.slice(0, dropCount)).sort((a, b) => a - b);
+  const chosenSet = new Set(chosenIndices);
+
+  const nextBoard: BoardCell[] = board.map((cell) =>
     cell ? { ...cell, isNewInRound: false } : null
   );
   const watchIndices: number[] = [];
 
   for (const idx of chosenIndices) {
-    const pattern = rollRandomPattern(config);
+    const val = intBoard[idx];
+    const pattern: CellPattern =
+      val === 9 ? 'lucky-watch' : EGG_DEFINITIONS[val].id;
     nextBoard[idx] = {
       uid: nextUid(),
       pattern,
@@ -115,6 +461,9 @@ export function performRoundDrop(
       watchIndices.push(idx);
     }
   }
+
+  // Keep lint happy if chosenSet wasn't needed
+  void chosenSet;
 
   return {
     nextBoard,
@@ -277,7 +626,7 @@ export function applyEliminationToBoard(
 }
 
 const MODE_LABELS: Record<MultiplierOption, string> = {
-  1: '单抽 (×1)',
+  fill: '补全 (凑齐9格)',
   10: '十连 (×10)',
   30: '三十连 (×30)',
   50: '五十连 (×50)',
@@ -300,6 +649,8 @@ function benchmarkSingleMode(
 
   const board = new Int8Array(9).fill(-1);
   const emptyIdx = new Int8Array(9);
+  const eggPosBuf = new Int8Array(9);
+  const assignBuf = new Int8Array(9);
   const toClearLine = new Uint8Array(9);
   const pairPositions = new Int8Array(9);
 
@@ -321,10 +672,19 @@ function benchmarkSingleMode(
   let goldSum = 0;
 
   const MAX_ROUNDS = 1500;
-  const watchProb = config.watchProbability;
 
   const runOneSession = (recordStats: boolean) => {
-    let n = multiplier;
+    let n: number;
+    if (multiplier === 'fill') {
+      let occupied = 0;
+      for (let i = 0; i < 9; i++) {
+        if (board[i] !== -1) occupied += 1;
+      }
+      n = Math.max(0, 9 - occupied);
+    } else {
+      n = multiplier;
+    }
+
     let totalDrops = 0;
     let durationMs = 0;
     let tPair = 0;
@@ -340,37 +700,23 @@ function benchmarkSingleMode(
 
     while (n > 0 && rounds < MAX_ROUNDS) {
       rounds += 1;
-      let emptyCount = 0;
-      for (let i = 0; i < 9; i++) {
-        if (board[i] === -1) {
-          emptyIdx[emptyCount++] = i;
-        }
-      }
-      if (emptyCount === 0) break;
-
-      const dropCount = n < emptyCount ? n : emptyCount;
-      for (let i = 0; i < dropCount; i++) {
-        const j = i + Math.floor(Math.random() * (emptyCount - i));
-        const tmp = emptyIdx[i];
-        emptyIdx[i] = emptyIdx[j];
-        emptyIdx[j] = tmp;
-      }
+      const dropCount = dropRoundIntoIntBoard(
+        board,
+        n,
+        config,
+        0,
+        emptyIdx,
+        eggPosBuf,
+        assignBuf
+      );
+      if (dropCount === 0) break;
 
       let roundWatches = 0;
       let roundLucky = 0;
-
       for (let i = 0; i < dropCount; i++) {
-        const pos = emptyIdx[i];
-        if (Math.random() * 100 < watchProb) {
-          board[pos] = 9;
-          roundWatches += 1;
-        } else {
-          const egg = Math.floor(Math.random() * 9);
-          board[pos] = egg;
-          if (egg === 0) {
-            roundLucky += 1;
-          }
-        }
+        const v = board[emptyIdx[i]];
+        if (v === 9) roundWatches += 1;
+        else if (v === 0) roundLucky += 1;
       }
 
       n -= dropCount;
@@ -379,7 +725,7 @@ function benchmarkSingleMode(
 
       if (roundWatches > 0) {
         tWatch += roundWatches;
-        durationMs += 480 + roundWatches * 2200 + 320;
+        durationMs += 520 + 340 + roundWatches * 2200 + 200;
         for (let w = 0; w < roundWatches; w++) {
           let chosenSlice = activeSlices[0];
           if (totalWeight > 0) {
@@ -579,13 +925,25 @@ function benchmarkEqualSpendStrategy(
 
   const board = new Int8Array(9).fill(-1);
   const emptyIdx = new Int8Array(9);
+  const eggPosBuf = new Int8Array(9);
+  const assignBuf = new Int8Array(9);
   const toClearLine = new Uint8Array(9);
   const pairPositions = new Int8Array(9);
   const MAX_ROUNDS = 1500;
-  const watchProb = config.watchProbability;
 
   const runSinglePull = () => {
-    let n = multiplier;
+    let baseCost: number;
+    if (multiplier === 'fill') {
+      let occupied = 0;
+      for (let i = 0; i < 9; i++) {
+        if (board[i] !== -1) occupied += 1;
+      }
+      baseCost = Math.max(0, 9 - occupied);
+    } else {
+      baseCost = multiplier;
+    }
+
+    let n = baseCost;
     let drops = 0;
     let durationMs = 0;
     let pair = 0;
@@ -599,32 +957,23 @@ function benchmarkEqualSpendStrategy(
 
     while (n > 0 && rounds < MAX_ROUNDS) {
       rounds += 1;
-      let emptyCount = 0;
-      for (let i = 0; i < 9; i++) {
-        if (board[i] === -1) emptyIdx[emptyCount++] = i;
-      }
-      if (emptyCount === 0) break;
-
-      const dropCount = n < emptyCount ? n : emptyCount;
-      for (let i = 0; i < dropCount; i++) {
-        const j = i + Math.floor(Math.random() * (emptyCount - i));
-        const tmp = emptyIdx[i];
-        emptyIdx[i] = emptyIdx[j];
-        emptyIdx[j] = tmp;
-      }
+      const dropCount = dropRoundIntoIntBoard(
+        board,
+        n,
+        config,
+        0,
+        emptyIdx,
+        eggPosBuf,
+        assignBuf
+      );
+      if (dropCount === 0) break;
 
       let rw = 0;
       let rl = 0;
       for (let i = 0; i < dropCount; i++) {
-        const pos = emptyIdx[i];
-        if (Math.random() * 100 < watchProb) {
-          board[pos] = 9;
-          rw += 1;
-        } else {
-          const egg = Math.floor(Math.random() * 9);
-          board[pos] = egg;
-          if (egg === 0) rl += 1;
-        }
+        const v = board[emptyIdx[i]];
+        if (v === 9) rw += 1;
+        else if (v === 0) rl += 1;
       }
 
       n -= dropCount;
@@ -632,7 +981,7 @@ function benchmarkEqualSpendStrategy(
       durationMs += 420;
 
       if (rw > 0) {
-        durationMs += 480 + rw * 2200 + 320;
+        durationMs += 520 + 340 + rw * 2200 + 200;
         for (let w = 0; w < rw; w++) {
           let chosenSlice = activeSlices[0];
           if (totalWeight > 0) {
@@ -749,13 +1098,25 @@ function benchmarkEqualSpendStrategy(
       if (n > 0) durationMs += 200;
     }
 
-    return { drops, durationMs, pair, line, fullClear, allNine, blue, purple, gold };
+    return {
+      baseCost,
+      drops,
+      durationMs,
+      pair,
+      line,
+      fullClear,
+      allNine,
+      blue,
+      purple,
+      gold,
+    };
   };
 
   for (let w = 0; w < 25; w++) {
     runSinglePull();
   }
 
+  let sBaseCost = 0;
   let sDrops = 0;
   let sMs = 0;
   let sPair = 0;
@@ -770,6 +1131,7 @@ function benchmarkEqualSpendStrategy(
   let trigNine = 0;
 
   for (let t = 0; t < trials; t++) {
+    let bBaseCost = 0;
     let bDrops = 0;
     let bMs = 0;
     let bPair = 0;
@@ -780,19 +1142,46 @@ function benchmarkEqualSpendStrategy(
     let bPurple = 0;
     let bGold = 0;
 
-    for (let r = 0; r < repeatCount; r++) {
-      const res = runSinglePull();
-      bDrops += res.drops;
-      bMs += res.durationMs;
-      bPair += res.pair;
-      bLine += res.line;
-      bFull += res.fullClear;
-      bNine += res.allNine;
-      bBlue += res.blue;
-      bPurple += res.purple;
-      bGold += res.gold;
+    if (multiplier === 'fill') {
+      let guard = 0;
+      while (guard < 30) {
+        guard += 1;
+        let occupied = 0;
+        for (let i = 0; i < 9; i++) {
+          if (board[i] !== -1) occupied += 1;
+        }
+        const needed = Math.max(0, 9 - occupied);
+        if (needed === 0) break;
+        if (bBaseCost > 0 && bBaseCost + needed > budget) break;
+        const res = runSinglePull();
+        bBaseCost += res.baseCost;
+        bDrops += res.drops;
+        bMs += res.durationMs;
+        bPair += res.pair;
+        bLine += res.line;
+        bFull += res.fullClear;
+        bNine += res.allNine;
+        bBlue += res.blue;
+        bPurple += res.purple;
+        bGold += res.gold;
+      }
+    } else {
+      for (let r = 0; r < repeatCount; r++) {
+        const res = runSinglePull();
+        bBaseCost += res.baseCost;
+        bDrops += res.drops;
+        bMs += res.durationMs;
+        bPair += res.pair;
+        bLine += res.line;
+        bFull += res.fullClear;
+        bNine += res.allNine;
+        bBlue += res.blue;
+        bPurple += res.purple;
+        bGold += res.gold;
+      }
     }
 
+    sBaseCost += bBaseCost;
     sDrops += bDrops;
     sMs += bMs;
     sPair += bPair;
@@ -812,6 +1201,7 @@ function benchmarkEqualSpendStrategy(
     strategyLabel,
     multiplier,
     repeatCount,
+    avgBaseCost: sBaseCost / trials,
     avgTotalDrops: sDrops / trials,
     avgDurationMs: sMs / trials,
     pairAvgCount: sPair / trials,
@@ -833,12 +1223,12 @@ const EQUAL_SPEND_SPECS: {
   repeatCount: number;
   label: string;
 }[] = [
-  { budget: 10, multiplier: 1, repeatCount: 10, label: '10 次单抽 (×1)' },
+  { budget: 10, multiplier: 'fill', repeatCount: 0, label: '连续「补全」（≤10币）' },
   { budget: 10, multiplier: 10, repeatCount: 1, label: '1 次十连 (×10)' },
-  { budget: 30, multiplier: 1, repeatCount: 30, label: '30 次单抽 (×1)' },
+  { budget: 30, multiplier: 'fill', repeatCount: 0, label: '连续「补全」（≤30币）' },
   { budget: 30, multiplier: 10, repeatCount: 3, label: '3 次十连 (×10)' },
   { budget: 30, multiplier: 30, repeatCount: 1, label: '1 次三十连 (×30)' },
-  { budget: 50, multiplier: 1, repeatCount: 50, label: '50 次单抽 (×1)' },
+  { budget: 50, multiplier: 'fill', repeatCount: 0, label: '连续「补全」（≤50币）' },
   { budget: 50, multiplier: 10, repeatCount: 5, label: '5 次十连 (×10)' },
   { budget: 50, multiplier: 50, repeatCount: 1, label: '1 次五十连 (×50)' },
 ];
@@ -848,7 +1238,7 @@ export function runProbabilityBenchmark(
   trialsPerMode = 10000
 ): ProbabilityReport {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const multipliers: MultiplierOption[] = [1, 10, 30, 50];
+  const multipliers: MultiplierOption[] = ['fill', 10, 30, 50];
 
   const carryOverResults = multipliers.map((m) =>
     benchmarkSingleMode(config, m, trialsPerMode, true)
@@ -884,7 +1274,7 @@ export async function runProbabilityBenchmarkAsync(
   isCancelled?: () => boolean
 ): Promise<ProbabilityReport | null> {
   const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
-  const multipliers: MultiplierOption[] = [1, 10, 30, 50];
+  const multipliers: MultiplierOption[] = ['fill', 10, 30, 50];
   const yieldFrame = () => new Promise<void>((res) => setTimeout(res, 0));
 
   const carryOverResults: ProbabilityModeResult[] = [];

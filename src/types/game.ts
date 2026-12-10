@@ -34,6 +34,10 @@ export interface GameConfig {
   allNineBonus: number;     // 归位 额外获得投入次数
   luckyEggBonus: number;    // 幸运彩蛋 额外获得投入次数
   watchProbability: number; // 幸运怀表出现概率 (%) 0 - 25
+  luckyEggAssistRate: number; // 潜规则：幸运彩蛋偏斜辅助概率 (%) 0 - 80
+  lineAssistRate: number;   // 潜规则：一线辅助概率 (%) 0 - 80
+  fullClearAssistRate: number; // 潜规则：全消辅助概率 (%) 0 - 80
+  allNineAssistRate: number;   // 潜规则：归位辅助概率 (%) 0 - 80
   wheelSlices: WheelSlice[]; // 幸运怀表转盘奖项与权重配置
 }
 
@@ -62,7 +66,7 @@ export type GamePhase =
   | 'ELIMINATING'
   | 'ROUND_SUMMARY';
 
-export type MultiplierOption = 1 | 10 | 30 | 50;
+export type MultiplierOption = 'fill' | 10 | 30 | 50;
 
 export type EliminationType = 'pair' | 'line' | 'full-clear' | 'all-nine';
 
@@ -126,6 +130,7 @@ export interface EqualSpendStrategyResult {
   strategyLabel: string;
   multiplier: MultiplierOption;
   repeatCount: number;
+  avgBaseCost: number;
   avgTotalDrops: number;
   avgDurationMs: number;
   pairAvgCount: number;
