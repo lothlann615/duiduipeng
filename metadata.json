@@ -1,0 +1,6 @@
+{
+  "name": "彩蛋对对碰模拟器",
+  "description": "九宫格彩蛋投入与消除概率模拟器，支持自定义幸运彩蛋、幸运怀表转盘及消除奖励次数配置。",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

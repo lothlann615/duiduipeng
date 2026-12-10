@@ -1,0 +1,148 @@
+import React from 'react';
+import { RunStats } from '../types/game';
+import { ChestArtwork } from './EggArtwork';
+
+interface SummaryModalProps {
+  isOpen: boolean;
+  stats: RunStats;
+  remainingBoardCount: number;
+  onClose: () => void;
+}
+
+export const SummaryModal: React.FC<SummaryModalProps> = ({
+  isOpen,
+  stats,
+  remainingBoardCount,
+  onClose,
+}) => {
+  if (!isOpen) return null;
+
+  const extraDrops = stats.totalDrops - stats.baseDrops;
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="summary-modal-title"
+    >
+      <div className="w-full max-w-lg rounded-2xl bg-[#132238] border border-amber-500/40 shadow-2xl overflow-hidden">
+        <div className="px-6 py-5 border-b border-slate-700/70">
+          <h2 id="summary-modal-title" className="text-xl font-bold text-slate-100">
+            本局投入结算
+          </h2>
+          <p className="text-xs text-slate-400 mt-1">
+            共经历 {stats.roundsPlayed} 轮判定 · 剩余次数已归零
+          </p>
+        </div>
+
+        <div className="p-6 space-y-6">
+          {/* Base vs Total Drops */}
+          <div className="grid grid-cols-3 gap-3">
+            <div className="rounded-xl bg-[#0B1526] border border-slate-800 p-3.5">
+              <div className="text-xs text-slate-400">基础投入次数</div>
+              <div className="mt-1 text-2xl font-bold text-slate-100 font-mono-tabular">
+                {stats.baseDrops}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#0B1526] border border-slate-800 p-3.5">
+              <div className="text-xs text-slate-400">额外获得次数</div>
+              <div className="mt-1 text-2xl font-bold text-emerald-400 font-mono-tabular">
+                +{extraDrops}
+              </div>
+            </div>
+            <div className="rounded-xl bg-[#0B1526] border border-amber-500/30 p-3.5">
+              <div className="text-xs text-amber-300/90">实际总投入次数</div>
+              <div className="mt-1 text-2xl font-bold text-amber-400 font-mono-tabular">
+                {stats.totalDrops}
+              </div>
+            </div>
+          </div>
+
+          {/* Elimination breakdown */}
+          <div>
+            <div className="text-xs font-semibold text-slate-300 mb-2.5">
+              消除与特殊触发汇总
+            </div>
+            <div className="grid grid-cols-3 gap-2.5 text-sm">
+              <div className="rounded-lg bg-[#0B1526] px-3 py-2.5 flex items-center justify-between">
+                <span className="text-slate-400 text-xs">相同（两消）</span>
+                <span className="font-mono-tabular font-bold text-sky-300">{stats.pairCount}</span>
+              </div>
+              <div className="rounded-lg bg-[#0B1526] px-3 py-2.5 flex items-center justify-between">
+                <span className="text-slate-400 text-xs">一线</span>
+                <span className="font-mono-tabular font-bold text-purple-300">{stats.lineCount}</span>
+              </div>
+              <div className="rounded-lg bg-[#0B1526] px-3 py-2.5 flex items-center justify-between">
+                <span className="text-slate-400 text-xs">全消</span>
+                <span className="font-mono-tabular font-bold text-amber-300">{stats.fullClearCount}</span>
+              </div>
+              <div className="rounded-lg bg-[#0B1526] px-3 py-2.5 flex items-center justify-between">
+                <span className="text-slate-400 text-xs">归位</span>
+                <span className="font-mono-tabular font-bold text-amber-400">{stats.allNineCount}</span>
+              </div>
+              <div className="rounded-lg bg-[#0B1526] px-3 py-2.5 flex items-center justify-between">
+                <span className="text-slate-400 text-xs">幸运彩蛋</span>
+                <span className="font-mono-tabular font-bold text-emerald-300">{stats.luckyEggHits}</span>
+              </div>
+              <div className="rounded-lg bg-[#0B1526] px-3 py-2.5 flex items-center justify-between">
+                <span className="text-slate-400 text-xs">幸运怀表</span>
+                <span className="font-mono-tabular font-bold text-amber-200">{stats.watchHits}</span>
+              </div>
+            </div>
+          </div>
+
+          {/* Chest rewards */}
+          <div>
+            <div className="text-xs font-semibold text-slate-300 mb-2.5">
+              本局累积宝箱奖励
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-xl bg-[#0B1526] border border-blue-500/30 p-3 flex items-center gap-3">
+                <ChestArtwork tier="blue" className="w-9 h-9 shrink-0" />
+                <div>
+                  <div className="text-xs text-slate-400">蓝色宝箱</div>
+                  <div className="text-lg font-bold text-blue-300 font-mono-tabular">
+                    ×{stats.chests.blue}
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#0B1526] border border-purple-500/30 p-3 flex items-center gap-3">
+                <ChestArtwork tier="purple" className="w-9 h-9 shrink-0" />
+                <div>
+                  <div className="text-xs text-slate-400">紫色宝箱</div>
+                  <div className="text-lg font-bold text-purple-300 font-mono-tabular">
+                    ×{stats.chests.purple}
+                  </div>
+                </div>
+              </div>
+              <div className="rounded-xl bg-[#0B1526] border border-amber-500/30 p-3 flex items-center gap-3">
+                <ChestArtwork tier="gold" className="w-9 h-9 shrink-0" />
+                <div>
+                  <div className="text-xs text-slate-400">金色宝箱</div>
+                  <div className="text-lg font-bold text-amber-300 font-mono-tabular">
+                    ×{stats.chests.gold}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-400">
+            棋盘当前保留 <span className="font-mono-tabular font-semibold text-slate-200">{remainingBoardCount}</span> 个未消除彩蛋，将在下次投入时继续参与消除。
+          </p>
+        </div>
+
+        <div className="px-6 py-4 border-t border-slate-700/70 bg-[#0F1B2E] flex justify-end">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-6 py-2.5 rounded-lg text-sm font-bold bg-amber-500 text-slate-950 hover:bg-amber-400 transition-colors whitespace-nowrap shrink-0"
+          >
+            确认并继续
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

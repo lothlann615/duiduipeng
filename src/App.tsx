@@ -1,0 +1,964 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  DEFAULT_CONFIG,
+  EGG_DEFINITIONS,
+  EGG_MAP,
+  INITIAL_COINS,
+  MULTIPLIER_OPTIONS,
+} from './constants/gameData';
+import {
+  applyEliminationToBoard,
+  countNewLuckyEggs,
+  createEmptyBoard,
+  createInitialRunStats,
+  evaluateNextElimination,
+  performRoundDrop,
+  removeWatchesFromBoard,
+  runProbabilityBenchmarkAsync,
+} from './engine/simulation';
+import {
+  BoardCell,
+  ChestCounts,
+  EggId,
+  GameConfig,
+  GamePhase,
+  MultiplierOption,
+  ProbabilityReport,
+  RoundLogEntry,
+  RunStats,
+  WheelSlice,
+} from './types/game';
+import { soundEngine } from './utils/sound';
+import { ChestArtwork, EggArtwork } from './components/EggArtwork';
+import { GameBoard } from './components/GameBoard';
+import { WheelModal } from './components/WheelModal';
+import { ConfigModal } from './components/ConfigModal';
+import { SummaryModal } from './components/SummaryModal';
+import { RulesModal } from './components/RulesModal';
+import { RoundLog } from './components/RoundLog';
+import { ProbabilityView } from './components/ProbabilityView';
+import velvetBgUrl from './assets/images/velvet_table_surface_1796900076613.jpg';
+
+const STORAGE_KEYS = {
+  coins: 'egg_match_coins_v1',
+  board: 'egg_match_board_v1',
+  luckyEgg: 'egg_match_lucky_egg_v1',
+  config: 'egg_match_config_v1',
+  lifetimeChests: 'egg_match_lifetime_chests_v1',
+};
+
+function loadFromStorage<T>(key: string, fallback: T): T {
+  try {
+    const raw = localStorage.getItem(key);
+    if (!raw) return fallback;
+    return JSON.parse(raw) as T;
+  } catch {
+    return fallback;
+  }
+}
+
+export default function App() {
+  const [coins, setCoins] = useState<number>(() =>
+    loadFromStorage(STORAGE_KEYS.coins, INITIAL_COINS)
+  );
+  const [board, setBoard] = useState<BoardCell[]>(() => {
+    const saved = loadFromStorage<BoardCell[] | null>(STORAGE_KEYS.board, null);
+    return Array.isArray(saved) && saved.length === 9 ? saved : createEmptyBoard();
+  });
+  const [selectedLuckyEgg, setSelectedLuckyEgg] = useState<EggId>(() =>
+    loadFromStorage<EggId>(STORAGE_KEYS.luckyEgg, 'golden-crown')
+  );
+  const [config, setConfig] = useState<GameConfig>(() => {
+    const saved = loadFromStorage<Partial<GameConfig>>(STORAGE_KEYS.config, {});
+    return {
+      ...DEFAULT_CONFIG,
+      ...saved,
+      wheelSlices:
+        Array.isArray(saved.wheelSlices) && saved.wheelSlices.length >= 2
+          ? saved.wheelSlices
+          : DEFAULT_CONFIG.wheelSlices,
+    };
+  });
+  const [lifetimeChests, setLifetimeChests] = useState<ChestCounts>(() =>
+    loadFromStorage<ChestCounts>(STORAGE_KEYS.lifetimeChests, {
+      blue: 0,
+      purple: 0,
+      gold: 0,
+    })
+  );
+
+  const [multiplier, setMultiplier] = useState<MultiplierOption>(10);
+  const [fastMode, setFastMode] = useState<boolean>(false);
+  const [muted, setMuted] = useState<boolean>(false);
+
+  const [phase, setPhase] = useState<GamePhase>('IDLE');
+  const [remainingDrops, setRemainingDrops] = useState<number>(0);
+  const [runStats, setRunStats] = useState<RunStats>(() => createInitialRunStats(0));
+  const [logs, setLogs] = useState<RoundLogEntry[]>([]);
+
+  const [highlightedCells, setHighlightedCells] = useState<number[]>([]);
+  const [highlightKind, setHighlightKind] = useState<
+    'none' | 'watch' | 'lucky-egg' | 'pair' | 'line' | 'full-clear' | 'all-nine'
+  >('none');
+  const [activeLines, setActiveLines] = useState<[number, number, number][]>([]);
+  const [activeCallout, setActiveCallout] = useState<string | null>(null);
+
+  const [activeTab, setActiveTab] = useState<'board' | 'probability'>('board');
+  const [probReport, setProbReport] = useState<ProbabilityReport | null>(null);
+  const [isCalculatingProb, setIsCalculatingProb] = useState<boolean>(false);
+
+  const [wheelOpen, setWheelOpen] = useState(false);
+  const [wheelSpins, setWheelSpins] = useState(0);
+  const [configOpen, setConfigOpen] = useState(false);
+  const [rulesOpen, setRulesOpen] = useState(false);
+  const [bgError, setBgError] = useState(false);
+
+  // Refs for clean async loop orchestration
+  const isMountedRef = useRef(true);
+  const remainingDropsRef = useRef(0);
+  const runStatsRef = useRef<RunStats>(createInitialRunStats(0));
+  const wheelResolverRef = useRef<(() => void) | null>(null);
+  const currentRoundWatchNotesRef = useRef<string[]>([]);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    soundEngine.setMuted(muted);
+  }, [muted]);
+
+  const probTaskIdRef = useRef(0);
+
+  const triggerProbabilityCalc = useCallback(
+    async (targetConfig: GameConfig, trials: number) => {
+      const taskId = ++probTaskIdRef.current;
+      setIsCalculatingProb(true);
+      const result = await runProbabilityBenchmarkAsync(
+        targetConfig,
+        trials,
+        () => !isMountedRef.current || probTaskIdRef.current !== taskId
+      );
+      if (result && isMountedRef.current && probTaskIdRef.current === taskId) {
+        setProbReport(result);
+        setIsCalculatingProb(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    triggerProbabilityCalc(config, 8000);
+  }, [config, triggerProbabilityCalc]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.coins, JSON.stringify(coins));
+    } catch {}
+  }, [coins]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.board, JSON.stringify(board));
+    } catch {}
+  }, [board]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.luckyEgg, JSON.stringify(selectedLuckyEgg));
+    } catch {}
+  }, [selectedLuckyEgg]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.config, JSON.stringify(config));
+    } catch {}
+  }, [config]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.lifetimeChests, JSON.stringify(lifetimeChests));
+    } catch {}
+  }, [lifetimeChests]);
+
+  const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+  const waitForWheel = (spinCount: number): Promise<void> => {
+    return new Promise((resolve) => {
+      wheelResolverRef.current = resolve;
+      setWheelSpins(spinCount);
+      setWheelOpen(true);
+    });
+  };
+
+  const handleEachWheelReward = useCallback((slice: WheelSlice) => {
+    if (slice.bonusDrops > 0) {
+      remainingDropsRef.current += slice.bonusDrops;
+      runStatsRef.current.extraDropsFromWatch += slice.bonusDrops;
+      setRemainingDrops(remainingDropsRef.current);
+    }
+    runStatsRef.current.chests.blue += slice.chests.blue;
+    runStatsRef.current.chests.purple += slice.chests.purple;
+    runStatsRef.current.chests.gold += slice.chests.gold;
+    currentRoundWatchNotesRef.current.push(slice.shortLabel);
+    setRunStats({
+      ...runStatsRef.current,
+      chests: { ...runStatsRef.current.chests },
+    });
+  }, []);
+
+  const handleCompleteWheel = useCallback(() => {
+    setWheelOpen(false);
+    const resolver = wheelResolverRef.current;
+    wheelResolverRef.current = null;
+    if (resolver) resolver();
+  }, []);
+
+  const isRunning = phase !== 'IDLE' && phase !== 'ROUND_SUMMARY';
+
+  const startSimulation = async () => {
+    if (phase !== 'IDLE') return;
+    if (coins < multiplier) return;
+
+    setCoins((prev) => prev - multiplier);
+    remainingDropsRef.current = multiplier;
+    runStatsRef.current = createInitialRunStats(multiplier);
+    setRemainingDrops(multiplier);
+    setRunStats(createInitialRunStats(multiplier));
+    setLogs([]);
+
+    let currentBoard: BoardCell[] = board.map((c) =>
+      c ? { ...c, isNewInRound: false } : null
+    );
+    let roundNum = 0;
+
+    while (remainingDropsRef.current > 0 && isMountedRef.current) {
+      roundNum += 1;
+      runStatsRef.current.roundsPlayed = roundNum;
+      const roundHighlights: string[] = [];
+      let roundTone: RoundLogEntry['tone'] = 'neutral';
+
+      // 1. 投入彩蛋
+      setPhase('DROPPING');
+      const { nextBoard, droppedCount, watchIndices } = performRoundDrop(
+        currentBoard,
+        remainingDropsRef.current,
+        config
+      );
+
+      if (droppedCount === 0) {
+        break;
+      }
+
+      currentBoard = nextBoard;
+      remainingDropsRef.current -= droppedCount;
+      runStatsRef.current.totalDrops += droppedCount;
+
+      setBoard([...currentBoard]);
+      setRemainingDrops(remainingDropsRef.current);
+      setRunStats({
+        ...runStatsRef.current,
+        chests: { ...runStatsRef.current.chests },
+      });
+      setActiveCallout(`第 ${roundNum} 轮：向棋盘空位投入 ${droppedCount} 个图案`);
+      soundEngine.playDrop();
+      await sleep(fastMode ? 170 : 420);
+      if (!isMountedRef.current) return;
+
+      // 2. 幸运怀表判定
+      if (watchIndices.length > 0) {
+        setPhase('WATCH_WHEEL');
+        setHighlightedCells(watchIndices);
+        setHighlightKind('watch');
+        setActiveCallout(`发现 ${watchIndices.length} 个幸运怀表，启动自动转盘`);
+        soundEngine.playWatchAppear();
+
+        runStatsRef.current.watchHits += watchIndices.length;
+        currentRoundWatchNotesRef.current = [];
+        setRunStats({
+          ...runStatsRef.current,
+          chests: { ...runStatsRef.current.chests },
+        });
+
+        await sleep(fastMode ? 220 : 480);
+        if (!isMountedRef.current) return;
+
+        await waitForWheel(watchIndices.length);
+        if (!isMountedRef.current) return;
+
+        // Remove watches without triggering full clear
+        currentBoard = removeWatchesFromBoard(currentBoard);
+        setBoard([...currentBoard]);
+        setHighlightedCells([]);
+        setHighlightKind('none');
+
+        roundHighlights.push(
+          `怀表×${watchIndices.length} (${currentRoundWatchNotesRef.current.join('、')})`
+        );
+        roundTone = 'special';
+        await sleep(fastMode ? 150 : 320);
+        if (!isMountedRef.current) return;
+      }
+
+      // 3. 幸运彩蛋判定
+      const luckyIndices = countNewLuckyEggs(currentBoard, selectedLuckyEgg);
+      if (luckyIndices.length > 0) {
+        setPhase('LUCKY_EGG');
+        const luckyBonus = luckyIndices.length * config.luckyEggBonus;
+        remainingDropsRef.current += luckyBonus;
+        runStatsRef.current.luckyEggHits += luckyIndices.length;
+        runStatsRef.current.extraDropsFromLuckyEgg += luckyBonus;
+
+        setRemainingDrops(remainingDropsRef.current);
+        setRunStats({
+          ...runStatsRef.current,
+          chests: { ...runStatsRef.current.chests },
+        });
+        setHighlightedCells(luckyIndices);
+        setHighlightKind('lucky-egg');
+        setActiveCallout(
+          `命中 ${luckyIndices.length} 个幸运彩蛋（${EGG_MAP[selectedLuckyEgg].shortName}），额外次数 +${luckyBonus}`
+        );
+        soundEngine.playLuckyEgg();
+        roundHighlights.push(
+          `幸运彩蛋×${luckyIndices.length}${luckyBonus > 0 ? ` (+${luckyBonus}次)` : ''}`
+        );
+        if (roundTone === 'neutral') roundTone = 'lucky';
+
+        await sleep(fastMode ? 200 : 480);
+        if (!isMountedRef.current) return;
+        setHighlightedCells([]);
+        setHighlightKind('none');
+      }
+
+      // 4. 棋盘消除判定
+      setPhase('ELIMINATING');
+      let hasEliminatedInRound = false;
+
+      while (isMountedRef.current) {
+        const step = evaluateNextElimination(
+          currentBoard,
+          config,
+          hasEliminatedInRound
+        );
+        if (!step) break;
+
+        setHighlightedCells(step.cells);
+        setActiveLines(step.lines);
+        setHighlightKind(step.type);
+
+        if (step.type === 'all-nine') {
+          setActiveCallout(
+            `归位达成！9 种彩蛋集齐 · 次数 +${step.bonusDrops} · 金色宝箱 ×1`
+          );
+          soundEngine.playSpecialClear();
+        } else if (step.type === 'line') {
+          setActiveCallout(
+            `一线消除 ×${step.lineCount} · 次数 +${step.bonusDrops} · 紫色宝箱 ×${step.chests.purple}`
+          );
+          soundEngine.playLineClear();
+        } else if (step.type === 'pair') {
+          const eggName = step.pattern ? EGG_MAP[step.pattern].shortName : '彩蛋';
+          setActiveCallout(
+            `相同两消（${eggName}）· 次数 +${step.bonusDrops} · 蓝色宝箱 ×1`
+          );
+          soundEngine.playPairClear();
+        } else if (step.type === 'full-clear') {
+          setActiveCallout(
+            `全消达成！棋盘清空 · 次数 +${step.bonusDrops} · 紫色宝箱 ×2`
+          );
+          soundEngine.playSpecialClear();
+        }
+
+        await sleep(fastMode ? 200 : 520);
+        if (!isMountedRef.current) return;
+
+        currentBoard = applyEliminationToBoard(currentBoard, step);
+        remainingDropsRef.current += step.bonusDrops;
+        runStatsRef.current.extraDropsFromElimination += step.bonusDrops;
+        runStatsRef.current.chests.blue += step.chests.blue;
+        runStatsRef.current.chests.purple += step.chests.purple;
+        runStatsRef.current.chests.gold += step.chests.gold;
+
+        if (step.type === 'pair') {
+          runStatsRef.current.pairCount += 1;
+          roundHighlights.push(`两消 (+${step.bonusDrops}次·蓝箱×1)`);
+          if (roundTone === 'neutral') roundTone = 'match';
+        } else if (step.type === 'line') {
+          runStatsRef.current.lineCount += step.lineCount;
+          roundHighlights.push(
+            `一线×${step.lineCount} (+${step.bonusDrops}次·紫箱×${step.chests.purple})`
+          );
+          if (roundTone === 'neutral') roundTone = 'match';
+        } else if (step.type === 'full-clear') {
+          runStatsRef.current.fullClearCount += 1;
+          roundHighlights.push(`全消 (+${step.bonusDrops}次·紫箱×2)`);
+          roundTone = 'special';
+        } else if (step.type === 'all-nine') {
+          runStatsRef.current.allNineCount += 1;
+          roundHighlights.push(`归位 (+${step.bonusDrops}次·金箱×1)`);
+          roundTone = 'special';
+        }
+
+        setBoard([...currentBoard]);
+        setRemainingDrops(remainingDropsRef.current);
+        setRunStats({
+          ...runStatsRef.current,
+          chests: { ...runStatsRef.current.chests },
+        });
+        setHighlightedCells([]);
+        setActiveLines([]);
+        setHighlightKind('none');
+
+        if (step.type === 'all-nine' || step.type === 'full-clear') {
+          break;
+        }
+
+        hasEliminatedInRound = true;
+        await sleep(fastMode ? 100 : 220);
+      }
+
+      // End of round: clear isNewInRound flag on leftover cells
+      currentBoard = currentBoard.map((c) =>
+        c ? { ...c, isNewInRound: false } : null
+      );
+      setBoard([...currentBoard]);
+
+      const entry: RoundLogEntry = {
+        id: `round-${Date.now()}-${roundNum}`,
+        roundNumber: roundNum,
+        message: `投入 ${droppedCount} 个 · 剩余 ${remainingDropsRef.current} 次`,
+        highlights:
+          roundHighlights.length > 0 ? roundHighlights : ['未触发消除，图案保留'],
+        tone: roundTone,
+      };
+      setLogs((prev) => [entry, ...prev]);
+
+      if (remainingDropsRef.current > 0) {
+        await sleep(fastMode ? 90 : 200);
+      }
+    }
+
+    if (!isMountedRef.current) return;
+
+    setActiveCallout(null);
+    setLifetimeChests((prev) => ({
+      blue: prev.blue + runStatsRef.current.chests.blue,
+      purple: prev.purple + runStatsRef.current.chests.purple,
+      gold: prev.gold + runStatsRef.current.chests.gold,
+    }));
+    setPhase('ROUND_SUMMARY');
+    soundEngine.playSummary();
+  };
+
+  const handleCloseSummary = () => {
+    setPhase('IDLE');
+  };
+
+  const handleClearBoard = () => {
+    if (isRunning) return;
+    setBoard(createEmptyBoard());
+    setActiveCallout('已手动清空棋盘');
+    setTimeout(() => {
+      setActiveCallout((prev) => (prev === '已手动清空棋盘' ? null : prev));
+    }, 1500);
+  };
+
+  const handleAddCoins = () => {
+    setCoins((prev) => prev + 1000);
+  };
+
+  const phaseLabelMap: Record<GamePhase, string> = {
+    IDLE: '待命中',
+    DROPPING: '投入彩蛋中',
+    WATCH_WHEEL: '幸运怀表转盘',
+    LUCKY_EGG: '幸运彩蛋判定',
+    ELIMINATING: '棋盘消除判定',
+    ROUND_SUMMARY: '本局结算',
+  };
+
+  const remainingBoardCount = board.filter((c) => c !== null).length;
+  const insufficientCoins = coins < multiplier;
+
+  return (
+    <div className="relative min-h-screen bg-[#0B1526] text-slate-100 flex flex-col">
+      {/* Subtle Velvet Backdrop Texture with Fallback */}
+      {!bgError && (
+        <img
+          src={velvetBgUrl}
+          alt=""
+          referrerPolicy="no-referrer"
+          onError={() => setBgError(true)}
+          className="pointer-events-none fixed inset-0 w-full h-full object-cover opacity-35"
+        />
+      )}
+
+      {/* Top Navigation Bar — strict 3-zone contract */}
+      <header className="relative z-10 border-b border-slate-800/90 bg-[#0B1526]/85 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-8">
+          {/* Zone 1: Brand wordmark */}
+          <span className="font-display text-lg sm:text-xl font-bold tracking-tight text-slate-100 whitespace-nowrap shrink-0">
+            彩蛋对对碰模拟器
+          </span>
+
+          {/* Zone 2: Clean single-line text nav links */}
+          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+            <button
+              type="button"
+              onClick={() => setActiveTab('board')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'board'
+                  ? 'border-amber-400 text-amber-300 font-semibold'
+                  : 'border-transparent hover:text-amber-300'
+              }`}
+            >
+              模拟棋盘
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('probability')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'probability'
+                  ? 'border-amber-400 text-amber-300 font-semibold'
+                  : 'border-transparent hover:text-amber-300'
+              }`}
+            >
+              概率分析
+            </button>
+            <button
+              type="button"
+              onClick={() => setRulesOpen(true)}
+              className="py-1 border-b-2 border-transparent hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              玩法规则
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfigOpen(true)}
+              className="py-1 border-b-2 border-transparent hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              奖励配置
+            </button>
+            <button
+              type="button"
+              onClick={() => setMuted((m) => !m)}
+              className="py-1 border-b-2 border-transparent hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+            >
+              {muted ? '音效：关' : '音效：开'}
+            </button>
+          </nav>
+
+          {/* Zone 3: 1 primary action */}
+          <div className="flex items-center shrink-0">
+            <button
+              type="button"
+              onClick={handleAddCoins}
+              className="px-4 py-2 text-xs font-semibold text-slate-950 bg-amber-400 hover:bg-amber-300 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              补充 +1000 彩蛋币
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content Arena */}
+      <main className="relative z-10 flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 lg:py-8">
+        {/* Mobile quick toolbar */}
+        <div className="flex md:hidden items-center justify-between gap-2 pb-4 mb-4 border-b border-slate-800 text-xs overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setActiveTab('board')}
+            className={`whitespace-nowrap font-medium ${
+              activeTab === 'board' ? 'text-amber-300 font-bold' : 'text-slate-300'
+            }`}
+          >
+            模拟棋盘
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('probability')}
+            className={`whitespace-nowrap font-medium ${
+              activeTab === 'probability' ? 'text-amber-300 font-bold' : 'text-slate-300'
+            }`}
+          >
+            概率分析
+          </button>
+          <button
+            type="button"
+            onClick={() => setRulesOpen(true)}
+            className="text-slate-300 hover:text-amber-300 whitespace-nowrap"
+          >
+            玩法规则
+          </button>
+          <button
+            type="button"
+            onClick={() => setConfigOpen(true)}
+            className="text-slate-300 hover:text-amber-300 whitespace-nowrap"
+          >
+            奖励配置
+          </button>
+          <button
+            type="button"
+            onClick={() => setMuted((m) => !m)}
+            className="text-slate-300 hover:text-amber-300 whitespace-nowrap"
+          >
+            {muted ? '音效：关' : '音效：开'}
+          </button>
+        </div>
+
+        {activeTab === 'probability' && (
+          <ProbabilityView
+            config={config}
+            report={probReport}
+            isCalculating={isCalculatingProb}
+            onRecalculate={(trials) => triggerProbabilityCalc(config, trials)}
+            onOpenConfig={() => setConfigOpen(true)}
+          />
+        )}
+
+        <div
+          className={
+            activeTab === 'board'
+              ? 'grid grid-cols-1 lg:grid-cols-12 gap-6 items-start'
+              : 'hidden'
+          }
+        >
+          {/* Left Column: Lucky Egg Picker & Multiplier Controls */}
+          <section className="lg:col-span-4 space-y-5">
+            {/* Lucky Egg Selector */}
+            <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 p-5">
+              <div className="flex items-baseline justify-between gap-2 mb-3">
+                <h2 className="text-base font-bold text-slate-100">选定幸运彩蛋</h2>
+                <span className="text-xs text-slate-400">
+                  {isRunning ? '投入中不可更换' : `命中次数 +${config.luckyEggBonus}`}
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5">
+                {EGG_DEFINITIONS.map((egg) => {
+                  const active = selectedLuckyEgg === egg.id;
+                  return (
+                    <button
+                      key={egg.id}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => setSelectedLuckyEgg(egg.id)}
+                      className={`group relative rounded-xl p-2.5 border transition-all flex flex-col items-center justify-center text-center ${
+                        active
+                          ? 'bg-amber-500/15 border-amber-400 text-amber-200 shadow-sm'
+                          : 'bg-[#0B1526]/70 border-slate-800 text-slate-300 hover:border-slate-600 hover:bg-[#0B1526]'
+                      } disabled:cursor-not-allowed disabled:opacity-75`}
+                    >
+                      <EggArtwork eggId={egg.id} className="w-10 h-10" />
+                      <span className="mt-1 text-[11px] font-medium truncate w-full">
+                        {egg.shortName}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Multiplier & Start Control */}
+            <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 p-5 space-y-4">
+              <div className="flex items-baseline justify-between">
+                <span className="text-sm text-slate-400">当前彩蛋币</span>
+                <span className="text-2xl font-bold text-amber-400 font-mono-tabular">
+                  {coins.toLocaleString()}
+                </span>
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between text-xs text-slate-400 mb-2">
+                  <span>选择投入倍率</span>
+                  <span className="font-mono-tabular">消耗 {multiplier} 彩蛋币</span>
+                </div>
+                <div className="grid grid-cols-4 gap-1.5 p-1 rounded-xl bg-[#0B1526] border border-slate-800">
+                  {MULTIPLIER_OPTIONS.map((opt) => (
+                    <button
+                      key={opt}
+                      type="button"
+                      disabled={isRunning}
+                      onClick={() => setMultiplier(opt)}
+                      className={`py-2 rounded-lg text-sm font-bold font-mono-tabular transition-colors whitespace-nowrap ${
+                        multiplier === opt
+                          ? 'bg-amber-500 text-slate-950 shadow-sm'
+                          : 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                      } disabled:opacity-50`}
+                    >
+                      ×{opt}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between text-xs pt-1">
+                <span className="text-slate-400">演示速度</span>
+                <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0B1526] border border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => setFastMode(false)}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      !fastMode
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    标准
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFastMode(true)}
+                    className={`px-3 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                      fastMode
+                        ? 'bg-slate-700 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    极速
+                  </button>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={isRunning || insufficientCoins}
+                  onClick={startSimulation}
+                  className="flex-1 py-3.5 px-4 rounded-xl text-sm font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:bg-slate-700 disabled:text-slate-400 transition-colors shadow-lg whitespace-nowrap"
+                >
+                  {isRunning
+                    ? `投入进行中 · 剩余 ${remainingDrops} 次`
+                    : insufficientCoins
+                    ? `彩蛋币不足（需 ${multiplier}）`
+                    : `开始投入 ×${multiplier}（消耗 ${multiplier} 币）`}
+                </button>
+                <button
+                  type="button"
+                  disabled={isRunning || remainingBoardCount === 0}
+                  onClick={handleClearBoard}
+                  className="py-3.5 px-3.5 rounded-xl text-xs font-semibold bg-[#0B1526] border border-slate-700 text-slate-300 hover:text-white hover:border-slate-500 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+                >
+                  清空棋盘
+                </button>
+              </div>
+            </div>
+          </section>
+
+          {/* Center Column: Dominant Focal Anchor (3x3 Board + Live Telemetry) */}
+          <section className="lg:col-span-5 flex flex-col items-center">
+            {/* Unboxed Metadata Status Line with locked height */}
+            <div className="w-full max-w-[460px] h-7 mb-3 flex items-center justify-between gap-3 text-xs text-slate-300 px-1 whitespace-nowrap overflow-hidden">
+              <div className="flex items-center gap-2 min-w-0">
+                <span className="text-slate-400 shrink-0">状态</span>
+                <span className="font-semibold text-amber-300 truncate">{phaseLabelMap[phase]}</span>
+                <span className="text-slate-600 shrink-0" aria-hidden="true">·</span>
+                <span className="text-slate-400 shrink-0">幸运彩蛋</span>
+                <span className="font-semibold text-slate-100 truncate">
+                  {EGG_MAP[selectedLuckyEgg].shortName}
+                </span>
+              </div>
+              <div className="font-mono-tabular shrink-0">
+                <span className="text-slate-400">剩余次数 </span>
+                <span className="text-base font-bold text-amber-400">{remainingDrops}</span>
+              </div>
+            </div>
+
+            <GameBoard
+              board={board}
+              selectedLuckyEgg={selectedLuckyEgg}
+              phase={phase}
+              highlightedCells={highlightedCells}
+              highlightKind={highlightKind}
+              activeLines={activeLines}
+              activeCallout={activeCallout}
+              fastMode={fastMode}
+            />
+
+            {/* Current Session Chest & Match Strip */}
+            <div className="w-full max-w-[460px] mt-4 rounded-2xl bg-[#132238]/95 border border-slate-700/70 p-4">
+              <div className="flex items-center justify-between text-xs text-slate-400 pb-3 border-b border-slate-800">
+                <span>本局累计进度</span>
+                <span className="font-mono-tabular text-slate-200">
+                  总投入 {runStats.totalDrops} 次 · 保留图案 {remainingBoardCount}/9
+                </span>
+              </div>
+
+              <div className="grid grid-cols-3 gap-3 py-3 border-b border-slate-800">
+                <div className="flex items-center gap-2.5">
+                  <ChestArtwork tier="blue" className="w-7 h-7 shrink-0" />
+                  <div>
+                    <div className="text-[11px] text-slate-400">蓝色宝箱</div>
+                    <div className="text-sm font-bold text-blue-300 font-mono-tabular">
+                      ×{runStats.chests.blue}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <ChestArtwork tier="purple" className="w-7 h-7 shrink-0" />
+                  <div>
+                    <div className="text-[11px] text-slate-400">紫色宝箱</div>
+                    <div className="text-sm font-bold text-purple-300 font-mono-tabular">
+                      ×{runStats.chests.purple}
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2.5">
+                  <ChestArtwork tier="gold" className="w-7 h-7 shrink-0" />
+                  <div>
+                    <div className="text-[11px] text-slate-400">金色宝箱</div>
+                    <div className="text-sm font-bold text-amber-300 font-mono-tabular">
+                      ×{runStats.chests.gold}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div className="pt-3 grid grid-cols-3 gap-x-3 gap-y-2 text-xs text-slate-400 font-mono-tabular">
+                <div className="flex items-center justify-between">
+                  <span>两消</span>
+                  <span className="text-slate-200 font-semibold">{runStats.pairCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>一线</span>
+                  <span className="text-slate-200 font-semibold">{runStats.lineCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>全消</span>
+                  <span className="text-slate-200 font-semibold">{runStats.fullClearCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span>归位</span>
+                  <span className="text-slate-200 font-semibold">{runStats.allNineCount}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-emerald-300/90">幸运彩蛋</span>
+                  <span className="text-emerald-300 font-semibold">{runStats.luckyEggHits}</span>
+                </div>
+                <div className="flex items-center justify-between">
+                  <span className="text-amber-300/90">幸运怀表</span>
+                  <span className="text-amber-300 font-semibold">{runStats.watchHits}</span>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          {/* Right Column: Live Log & Configurable Rewards Overview */}
+          <section className="lg:col-span-3 space-y-5">
+            {/* Configurable Rewards Summary Card */}
+            <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 p-5">
+              <div className="flex items-center justify-between gap-2 mb-3">
+                <h2 className="text-base font-bold text-slate-100">奖励次数配置</h2>
+                <button
+                  type="button"
+                  onClick={() => setConfigOpen(true)}
+                  className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
+                >
+                  修改配置
+                </button>
+              </div>
+
+              <div className="space-y-2 text-xs">
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">相同（两消）</span>
+                  <span className="font-mono-tabular font-semibold text-slate-100">
+                    +{config.pairBonus} 次 · 蓝箱×1
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">一线（三连）</span>
+                  <span className="font-mono-tabular font-semibold text-slate-100">
+                    +{config.lineBonus} 次 · 紫箱×1
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">全消清空</span>
+                  <span className="font-mono-tabular font-semibold text-slate-100">
+                    +{config.fullClearBonus} 次 · 紫箱×2
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">九色归位</span>
+                  <span className="font-mono-tabular font-semibold text-slate-100">
+                    +{config.allNineBonus} 次 · 金箱×1
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">幸运彩蛋</span>
+                  <span className="font-mono-tabular font-semibold text-emerald-300">
+                    +{config.luckyEggBonus} 次
+                  </span>
+                </div>
+                <div className="flex items-center justify-between py-1 border-b border-slate-800/80">
+                  <span className="text-slate-400">幸运怀表概率</span>
+                  <span className="font-mono-tabular font-semibold text-amber-300">
+                    {config.watchProbability}%
+                  </span>
+                </div>
+                <div className="flex items-center justify-between pt-1">
+                  <span className="text-slate-400">怀表转盘奖项</span>
+                  <span className="font-mono-tabular font-semibold text-slate-200">
+                    {config.wheelSlices.length} 项可配
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            {/* Live Round Feed */}
+            <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 p-5">
+              <div className="flex items-baseline justify-between gap-2 mb-3">
+                <h2 className="text-base font-bold text-slate-100">投入过程记录</h2>
+                <span className="text-xs text-slate-400 font-mono-tabular">
+                  {logs.length} 轮
+                </span>
+              </div>
+              <RoundLog entries={logs} />
+            </div>
+
+            {/* Lifetime Chests */}
+            <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 px-5 py-4 flex items-center justify-between text-xs">
+              <span className="text-slate-400">历史累计宝箱</span>
+              <span className="font-mono-tabular text-slate-200">
+                蓝 {lifetimeChests.blue} · 紫 {lifetimeChests.purple} · 金 {lifetimeChests.gold}
+              </span>
+            </div>
+          </section>
+        </div>
+      </main>
+
+      {/* Modals */}
+      <WheelModal
+        isOpen={wheelOpen}
+        totalSpins={wheelSpins}
+        slices={config.wheelSlices}
+        fastMode={fastMode}
+        onEachSpinReward={handleEachWheelReward}
+        onCompleteAll={handleCompleteWheel}
+      />
+
+      <ConfigModal
+        isOpen={configOpen}
+        config={config}
+        disabled={isRunning}
+        onSave={setConfig}
+        onClose={() => setConfigOpen(false)}
+      />
+
+      <SummaryModal
+        isOpen={phase === 'ROUND_SUMMARY'}
+        stats={runStats}
+        remainingBoardCount={remainingBoardCount}
+        onClose={handleCloseSummary}
+      />
+
+      <RulesModal
+        isOpen={rulesOpen}
+        config={config}
+        onClose={() => setRulesOpen(false)}
+      />
+    </div>
+  );
+}
