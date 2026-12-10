@@ -84,14 +84,18 @@ function shuffleIntPrefix(arr: Int8Array, len: number): void {
 
 function rollBiasedEgg(luckyEggIdx: number, luckyAssistRate: number): number {
   const egg = Math.floor(Math.random() * 9);
-  if (
-    luckyAssistRate > 0 &&
-    luckyEggIdx >= 0 &&
-    luckyEggIdx < 9 &&
-    egg !== luckyEggIdx &&
-    Math.random() * 100 < luckyAssistRate
-  ) {
-    return luckyEggIdx;
+  if (luckyEggIdx < 0 || luckyEggIdx >= 9 || luckyAssistRate === 0) {
+    return egg;
+  }
+  if (luckyAssistRate > 0) {
+    if (egg !== luckyEggIdx && Math.random() * 100 < luckyAssistRate) {
+      return luckyEggIdx;
+    }
+  } else {
+    const suppressRate = Math.min(100, -luckyAssistRate);
+    if (egg === luckyEggIdx && Math.random() * 100 < suppressRate) {
+      return (luckyEggIdx + 1 + Math.floor(Math.random() * 8)) % 9;
+    }
   }
   return egg;
 }

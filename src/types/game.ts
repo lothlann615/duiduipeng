@@ -34,7 +34,7 @@ export interface GameConfig {
   allNineBonus: number;     // 归位 额外获得投入次数
   luckyEggBonus: number;    // 幸运彩蛋 额外获得投入次数
   watchProbability: number; // 幸运怀表出现概率 (%) 0 - 25
-  luckyEggAssistRate: number; // 潜规则：幸运彩蛋偏斜辅助概率 (%) 0 - 80
+  luckyEggAssistRate: number; // 潜规则：幸运彩蛋偏斜辅助概率 (%) -100 - 80（正数提升、负数降低）
   lineAssistRate: number;   // 潜规则：一线辅助概率 (%) 0 - 80
   fullClearAssistRate: number; // 潜规则：全消辅助概率 (%) 0 - 80
   allNineAssistRate: number;   // 潜规则：归位辅助概率 (%) 0 - 80

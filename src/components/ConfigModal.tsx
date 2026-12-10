@@ -91,8 +91,8 @@ const PROBABILITY_FIELDS: BonusField[] = [
   {
     key: 'luckyEggAssistRate',
     label: '幸运彩蛋出现辅助（潜规则）',
-    description: '投入非怀表图案时，将其他彩蛋转化为当前选定幸运彩蛋的辅助概率（设为 0% 即均匀 1/9）',
-    min: 0,
+    description: '调整当前幸运彩蛋出率（0% 为均匀 1/9，正数提高、负数降低，-100% 为不主动产出）',
+    min: -100,
     max: 80,
     unit: '%',
   },
@@ -121,6 +121,73 @@ const PROBABILITY_FIELDS: BonusField[] = [
     unit: '%',
   },
 ];
+
+interface PercentInputProps {
+  value: number;
+  min: number;
+  max: number;
+  disabled: boolean;
+  ariaLabel: string;
+  onChange: (nextValue: number) => void;
+}
+
+const PercentInput: React.FC<PercentInputProps> = ({
+  value,
+  min,
+  max,
+  disabled,
+  ariaLabel,
+  onChange,
+}) => {
+  const [text, setText] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+
+  useEffect(() => {
+    if (!focused) {
+      setText(String(value));
+    }
+  }, [value, focused]);
+
+  return (
+    <div className="w-20">
+      <input
+        type="text"
+        inputMode="numeric"
+        disabled={disabled}
+        aria-label={ariaLabel}
+        value={focused ? text : `${value}%`}
+        onFocus={(e) => {
+          setFocused(true);
+          setText(String(value));
+          requestAnimationFrame(() => e.target.select());
+        }}
+        onChange={(e) => {
+          const raw = e.target.value.replace(/[^0-9-]/g, '');
+          setText(raw);
+          if (raw === '' || raw === '-') return;
+          const parsed = Number.parseInt(raw, 10);
+          if (!Number.isNaN(parsed)) {
+            onChange(Math.max(min, Math.min(max, parsed)));
+          }
+        }}
+        onBlur={() => {
+          setFocused(false);
+          const parsed = Number.parseInt(text, 10);
+          if (!Number.isNaN(parsed)) {
+            const clamped = Math.max(min, Math.min(max, parsed));
+            onChange(clamped);
+            setText(String(clamped));
+          } else {
+            setText(String(value));
+          }
+        }}
+        className={`w-full h-9 rounded-lg bg-[#0B1526] border border-slate-700 px-2 text-center font-mono-tabular text-sm font-bold focus:outline-none focus:border-amber-400 disabled:opacity-50 ${
+          value < 0 ? 'text-rose-300' : 'text-amber-300'
+        }`}
+      />
+    </div>
+  );
+};
 
 export const ConfigModal: React.FC<ConfigModalProps> = ({
   isOpen,
@@ -376,9 +443,13 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
               <div className="divide-y divide-slate-800/80">
                 {PROBABILITY_FIELDS.map((field) => {
                   const val = draft[field.key];
+                  const luckyCondProb =
+                    draft.luckyEggAssistRate >= 0
+                      ? 1 / 9 + (8 / 9) * (draft.luckyEggAssistRate / 100)
+                      : (1 / 9) * Math.max(0, 1 + draft.luckyEggAssistRate / 100);
                   const effectiveLuckyPct = (
                     (100 - draft.watchProbability) *
-                    (1 / 9 + (8 / 9) * (draft.luckyEggAssistRate / 100))
+                    luckyCondProb
                   ).toFixed(1);
                   return (
                     <div
@@ -408,9 +479,16 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
                         >
                           −
                         </button>
-                        <div className="w-16 text-center font-mono-tabular text-sm font-bold text-amber-300">
-                          {val}%
-                        </div>
+                        <PercentInput
+                          value={val}
+                          min={field.min}
+                          max={field.max}
+                          disabled={disabled}
+                          ariaLabel={`${field.label}数值`}
+                          onChange={(nextVal) =>
+                            updateBasicValue(field.key, nextVal, field.min, field.max)
+                          }
+                        />
                         <button
                           type="button"
                           disabled={disabled || val >= field.max}
