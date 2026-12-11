@@ -1,4 +1,7 @@
 import { EggDefinition, GameConfig, MultiplierOption, WheelSlice } from '../types/game';
+import defaultPreset from './defaultPreset.json';
+
+export const DEFAULT_PRESET_VERSION: string = defaultPreset.version;
 
 export const EGG_DEFINITIONS: EggDefinition[] = [
   {
@@ -156,90 +159,10 @@ export function formatWheelSliceLabels(
   };
 }
 
-export const WHEEL_SLICES: WheelSlice[] = [
-  {
-    id: 'drops-1',
-    label: '投入次数 +1',
-    shortLabel: '次数 +1',
-    bonusDrops: 1,
-    chests: { blue: 0, purple: 0, gold: 0 },
-    weight: 26,
-    color: '#1E293B',
-    textColor: '#F8FAFC',
-  },
-  {
-    id: 'blue-chest',
-    label: '蓝色宝箱 ×1',
-    shortLabel: '蓝宝箱 ×1',
-    bonusDrops: 0,
-    chests: { blue: 1, purple: 0, gold: 0 },
-    weight: 24,
-    color: '#1D4ED8',
-    textColor: '#EFF6FF',
-  },
-  {
-    id: 'drops-2',
-    label: '投入次数 +2',
-    shortLabel: '次数 +2',
-    bonusDrops: 2,
-    chests: { blue: 0, purple: 0, gold: 0 },
-    weight: 18,
-    color: '#0F766E',
-    textColor: '#F0FDFA',
-  },
-  {
-    id: 'purple-chest',
-    label: '紫色宝箱 ×1',
-    shortLabel: '紫宝箱 ×1',
-    bonusDrops: 0,
-    chests: { blue: 0, purple: 1, gold: 0 },
-    weight: 14,
-    color: '#7E22CE',
-    textColor: '#FAF5FF',
-  },
-  {
-    id: 'drops-3',
-    label: '投入次数 +3',
-    shortLabel: '次数 +3',
-    bonusDrops: 3,
-    chests: { blue: 0, purple: 0, gold: 0 },
-    weight: 9,
-    color: '#047857',
-    textColor: '#ECFDF5',
-  },
-  {
-    id: 'combo-2-blue',
-    label: '投入次数 +2 · 蓝色宝箱 ×1',
-    shortLabel: '+2次·蓝×1',
-    bonusDrops: 2,
-    chests: { blue: 1, purple: 0, gold: 0 },
-    weight: 6,
-    color: '#334155',
-    textColor: '#F8FAFC',
-  },
-  {
-    id: 'gold-chest',
-    label: '金色宝箱 ×1',
-    shortLabel: '金宝箱 ×1',
-    bonusDrops: 0,
-    chests: { blue: 0, purple: 0, gold: 1 },
-    weight: 3,
-    color: '#D97706',
-    textColor: '#FFFBEB',
-  },
-];
+export const WHEEL_SLICES: WheelSlice[] = defaultPreset.gameConfig.wheelSlices as WheelSlice[];
 
 export const DEFAULT_CONFIG: GameConfig = {
-  pairBonus: 1,
-  lineBonus: 2,
-  fullClearBonus: 3,
-  allNineBonus: 5,
-  luckyEggBonus: 1,
-  watchProbability: 6,
-  luckyEggAssistRate: 5,
-  lineAssistRate: 18,
-  fullClearAssistRate: 15,
-  allNineAssistRate: 6,
+  ...(defaultPreset.gameConfig as GameConfig),
   wheelSlices: WHEEL_SLICES,
 };
 

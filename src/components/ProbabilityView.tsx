@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Clock, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { Clock, Download, Github, RefreshCw, SlidersHorizontal } from 'lucide-react';
 import {
   EqualSpendStrategyResult,
   GameConfig,
@@ -14,6 +14,8 @@ interface ProbabilityViewProps {
   isCalculating: boolean;
   onRecalculate: (trials: number) => void;
   onOpenConfig: () => void;
+  onExportCsv: () => void;
+  onOpenPresetSync: () => void;
 }
 
 function formatDuration(ms: number): string {
@@ -32,6 +34,8 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
   isCalculating,
   onRecalculate,
   onOpenConfig,
+  onExportCsv,
+  onOpenPresetSync,
 }) => {
   const [boardMode, setBoardMode] = useState<'carryOver' | 'emptyStart'>('carryOver');
   const [selectedBudget, setSelectedBudget] = useState<10 | 30 | 50>(10);
@@ -103,6 +107,24 @@ export const ProbabilityView: React.FC<ProbabilityViewProps> = ({
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             调整奖励配置
+          </button>
+
+          <button
+            type="button"
+            onClick={onExportCsv}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0B1526] border border-slate-700 text-slate-200 hover:border-amber-400/60 hover:text-amber-300 transition-colors whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            导出配置与期望
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenPresetSync}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#0B1526] border border-slate-700 text-slate-200 hover:border-emerald-400/50 hover:text-emerald-200 transition-colors whitespace-nowrap"
+          >
+            <Github className="w-3.5 h-3.5" />
+            设为 GitHub 默认
           </button>
 
           <button

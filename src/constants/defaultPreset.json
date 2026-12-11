@@ -1,0 +1,138 @@
+{
+  "version": "2026.12.10-1",
+  "updatedAt": "2026-12-10T18:50:00.000Z",
+  "gameConfig": {
+    "pairBonus": 1,
+    "lineBonus": 2,
+    "fullClearBonus": 3,
+    "allNineBonus": 5,
+    "luckyEggBonus": 1,
+    "watchProbability": 6,
+    "luckyEggAssistRate": 5,
+    "lineAssistRate": 18,
+    "fullClearAssistRate": 15,
+    "allNineAssistRate": 6,
+    "wheelSlices": [
+      {
+        "id": "drops-1",
+        "label": "投入次数 +1",
+        "shortLabel": "次数 +1",
+        "bonusDrops": 1,
+        "chests": { "blue": 0, "purple": 0, "gold": 0 },
+        "weight": 26,
+        "color": "#1E293B",
+        "textColor": "#F8FAFC"
+      },
+      {
+        "id": "blue-chest",
+        "label": "蓝色宝箱 ×1",
+        "shortLabel": "蓝宝箱 ×1",
+        "bonusDrops": 0,
+        "chests": { "blue": 1, "purple": 0, "gold": 0 },
+        "weight": 24,
+        "color": "#1D4ED8",
+        "textColor": "#EFF6FF"
+      },
+      {
+        "id": "drops-2",
+        "label": "投入次数 +2",
+        "shortLabel": "次数 +2",
+        "bonusDrops": 2,
+        "chests": { "blue": 0, "purple": 0, "gold": 0 },
+        "weight": 18,
+        "color": "#0F766E",
+        "textColor": "#F0FDFA"
+      },
+      {
+        "id": "purple-chest",
+        "label": "紫色宝箱 ×1",
+        "shortLabel": "紫宝箱 ×1",
+        "bonusDrops": 0,
+        "chests": { "blue": 0, "purple": 1, "gold": 0 },
+        "weight": 14,
+        "color": "#7E22CE",
+        "textColor": "#FAF5FF"
+      },
+      {
+        "id": "drops-3",
+        "label": "投入次数 +3",
+        "shortLabel": "次数 +3",
+        "bonusDrops": 3,
+        "chests": { "blue": 0, "purple": 0, "gold": 0 },
+        "weight": 9,
+        "color": "#047857",
+        "textColor": "#ECFDF5"
+      },
+      {
+        "id": "combo-2-blue",
+        "label": "投入次数 +2 · 蓝色宝箱 ×1",
+        "shortLabel": "+2次·蓝×1",
+        "bonusDrops": 2,
+        "chests": { "blue": 1, "purple": 0, "gold": 0 },
+        "weight": 6,
+        "color": "#334155",
+        "textColor": "#F8FAFC"
+      },
+      {
+        "id": "gold-chest",
+        "label": "金色宝箱 ×1",
+        "shortLabel": "金宝箱 ×1",
+        "bonusDrops": 0,
+        "chests": { "blue": 0, "purple": 0, "gold": 1 },
+        "weight": 3,
+        "color": "#D97706",
+        "textColor": "#FFFBEB"
+      }
+    ]
+  },
+  "economyConfig": {
+    "eventDays": 7,
+    "signInDaily": [9, 4, 4, 9, 4, 4, 4],
+    "questFreeCoins": 43,
+    "battlePassPrice": 25.07,
+    "battlePassCoins": 130,
+    "ticketBoxEV": 1.5679,
+    "packs": [
+      { "id": "pack-free", "name": "每日免费", "price": 0, "dailyLimit": 1, "diamonds": 0, "eggCoins": 2 },
+      { "id": "pack-099", "name": "0.99 档", "price": 0.99, "dailyLimit": 1, "diamonds": 100, "eggCoins": 5 },
+      { "id": "pack-199", "name": "1.99 档", "price": 1.99, "dailyLimit": 1, "diamonds": 200, "eggCoins": 9 },
+      { "id": "pack-499", "name": "4.99 档", "price": 4.99, "dailyLimit": 1, "diamonds": 500, "eggCoins": 18 },
+      { "id": "pack-999", "name": "9.99 档", "price": 9.99, "dailyLimit": 1, "diamonds": 1000, "eggCoins": 27 },
+      { "id": "pack-1999", "name": "19.99 档", "price": 19.99, "dailyLimit": 1, "diamonds": 2000, "eggCoins": 52 },
+      { "id": "pack-4999", "name": "49.99 档", "price": 49.99, "dailyLimit": 1, "diamonds": 5000, "eggCoins": 115 },
+      { "id": "pack-9999", "name": "99.99 档", "price": 99.99, "dailyLimit": 5, "diamonds": 10000, "eggCoins": 230 }
+    ],
+    "chests": {
+      "blue": [
+        { "id": "b-ticket", "item": "ticket", "qty": 2, "probability": 13.0 },
+        { "id": "b-tbox", "item": "ticketBox", "qty": 1, "probability": 16.0 },
+        { "id": "b-mat", "item": "mat", "qty": 3, "probability": 22.0 },
+        { "id": "b-ur", "item": "ur", "qty": 1, "probability": 1.2 },
+        { "id": "b-res", "item": "res", "qty": 1, "probability": 10.0 },
+        { "id": "b-eq", "item": "eq", "qty": 5, "probability": 10.0 },
+        { "id": "b-spd", "item": "spd", "qty": 5, "probability": 14.0 },
+        { "id": "b-stone", "item": "stone", "qty": 130, "probability": 13.8 }
+      ],
+      "purple": [
+        { "id": "p-ticket", "item": "ticket", "qty": 3, "probability": 12.0 },
+        { "id": "p-tbox", "item": "ticketBox", "qty": 1, "probability": 23.0 },
+        { "id": "p-mat", "item": "mat", "qty": 5, "probability": 18.5 },
+        { "id": "p-ur", "item": "ur", "qty": 2, "probability": 3.8 },
+        { "id": "p-res", "item": "res", "qty": 2, "probability": 10.5 },
+        { "id": "p-eq", "item": "eq", "qty": 15, "probability": 12.2 },
+        { "id": "p-spd", "item": "spd", "qty": 20, "probability": 12.0 },
+        { "id": "p-stone", "item": "stone", "qty": 300, "probability": 8.0 }
+      ],
+      "gold": [
+        { "id": "g-ticket", "item": "ticket", "qty": 6, "probability": 12.0 },
+        { "id": "g-tbox", "item": "ticketBox", "qty": 3, "probability": 20.0 },
+        { "id": "g-mat", "item": "mat", "qty": 12, "probability": 17.0 },
+        { "id": "g-ur", "item": "ur", "qty": 5, "probability": 3.2 },
+        { "id": "g-res", "item": "res", "qty": 4, "probability": 11.0 },
+        { "id": "g-eq", "item": "eq", "qty": 30, "probability": 12.8 },
+        { "id": "g-spd", "item": "spd", "qty": 35, "probability": 15.0 },
+        { "id": "g-stone", "item": "stone", "qty": 600, "probability": 9.0 }
+      ]
+    }
+  }
+}

@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import {
   DEFAULT_CONFIG,
+  DEFAULT_PRESET_VERSION,
   EGG_DEFINITIONS,
   EGG_MAP,
   INITIAL_COINS,
@@ -21,6 +22,7 @@ import {
 import {
   BoardCell,
   ChestCounts,
+  EconomyConfig,
   EggId,
   GameConfig,
   GamePhase,
@@ -30,6 +32,7 @@ import {
   RunStats,
   WheelSlice,
 } from './types/game';
+import { DEFAULT_ECONOMY_CONFIG } from './constants/economyData';
 import { soundEngine } from './utils/sound';
 import { ChestArtwork, EggArtwork } from './components/EggArtwork';
 import { ActiveBannerInfo, GameBoard } from './components/GameBoard';
@@ -39,6 +42,20 @@ import { SummaryModal } from './components/SummaryModal';
 import { RulesModal } from './components/RulesModal';
 import { RoundLog } from './components/RoundLog';
 import { ProbabilityView } from './components/ProbabilityView';
+import { EconomyView } from './components/EconomyView';
+import { PresetSyncModal } from './components/PresetSyncModal';
+import {
+  createEmptyOpenedRewards,
+  exportAllConfigsCsv,
+  OpenedChestRewards,
+  rollChestBatch,
+} from './utils/exportReport';
+import {
+  decodeSharePresetFromLocation,
+  hasUnsavedPresetChanges,
+  normalizeEconomyConfig,
+  normalizeGameConfig,
+} from './utils/presetSync';
 import velvetBgUrl from './assets/images/velvet_table_surface_1796900076613.jpg';
 
 const STORAGE_KEYS = {
@@ -47,7 +64,20 @@ const STORAGE_KEYS = {
   luckyEgg: 'egg_match_lucky_egg_v1',
   config: 'egg_match_config_v1',
   lifetimeChests: 'egg_match_lifetime_chests_v1',
+  economy: 'egg_match_economy_v1',
+  presetVersion: 'egg_match_preset_version_v1',
+  localDirty: 'egg_match_local_dirty_v1',
 };
+
+function shouldAutoUpgradeRepoDefault(): boolean {
+  try {
+    const savedVer = localStorage.getItem(STORAGE_KEYS.presetVersion);
+    const localDirty = localStorage.getItem(STORAGE_KEYS.localDirty);
+    return Boolean(savedVer && savedVer !== DEFAULT_PRESET_VERSION && localDirty !== 'true');
+  } catch {
+    return false;
+  }
+}
 
 function loadFromStorage<T>(key: string, fallback: T): T {
   try {
@@ -71,15 +101,11 @@ export default function App() {
     loadFromStorage<EggId>(STORAGE_KEYS.luckyEgg, 'golden-crown')
   );
   const [config, setConfig] = useState<GameConfig>(() => {
-    const saved = loadFromStorage<Partial<GameConfig>>(STORAGE_KEYS.config, {});
-    return {
-      ...DEFAULT_CONFIG,
-      ...saved,
-      wheelSlices:
-        Array.isArray(saved.wheelSlices) && saved.wheelSlices.length >= 2
-          ? saved.wheelSlices
-          : DEFAULT_CONFIG.wheelSlices,
-    };
+    if (shouldAutoUpgradeRepoDefault()) {
+      return DEFAULT_CONFIG;
+    }
+    const saved = loadFromStorage<Partial<GameConfig> | null>(STORAGE_KEYS.config, null);
+    return normalizeGameConfig(saved);
   });
   const [lifetimeChests, setLifetimeChests] = useState<ChestCounts>(() =>
     loadFromStorage<ChestCounts>(STORAGE_KEYS.lifetimeChests, {
@@ -88,6 +114,13 @@ export default function App() {
       gold: 0,
     })
   );
+  const [economyConfig, setEconomyConfig] = useState<EconomyConfig>(() => {
+    if (shouldAutoUpgradeRepoDefault()) {
+      return DEFAULT_ECONOMY_CONFIG;
+    }
+    const saved = loadFromStorage<Partial<EconomyConfig> | null>(STORAGE_KEYS.economy, null);
+    return normalizeEconomyConfig(saved);
+  });
 
   const [multiplier, setMultiplier] = useState<MultiplierOption>(10);
   const [fastMode, setFastMode] = useState<boolean>(false);
@@ -107,7 +140,7 @@ export default function App() {
   const [activeBanner, setActiveBanner] = useState<ActiveBannerInfo | null>(null);
   const [floatingBurstText, setFloatingBurstText] = useState<string | null>(null);
 
-  const [activeTab, setActiveTab] = useState<'board' | 'probability'>('board');
+  const [activeTab, setActiveTab] = useState<'board' | 'probability' | 'economy'>('board');
   const [probReport, setProbReport] = useState<ProbabilityReport | null>(null);
   const [isCalculatingProb, setIsCalculatingProb] = useState<boolean>(false);
 
@@ -115,13 +148,22 @@ export default function App() {
   const [wheelSpins, setWheelSpins] = useState(0);
   const [configOpen, setConfigOpen] = useState(false);
   const [rulesOpen, setRulesOpen] = useState(false);
+  const [presetSyncOpen, setPresetSyncOpen] = useState(false);
+  const [shareLoadedNotice, setShareLoadedNotice] = useState(false);
   const [bgError, setBgError] = useState(false);
   const [dropGainNotice, setDropGainNotice] = useState<{ key: number; amount: number } | null>(null);
+  const [openedRewards, setOpenedRewards] = useState<OpenedChestRewards>(() =>
+    createEmptyOpenedRewards()
+  );
+
+  const hasLocalDiff = hasUnsavedPresetChanges(config, economyConfig);
 
   // Refs for clean async loop orchestration
   const isMountedRef = useRef(true);
   const remainingDropsRef = useRef(0);
   const runStatsRef = useRef<RunStats>(createInitialRunStats(0));
+  const openedChestsRef = useRef<ChestCounts>({ blue: 0, purple: 0, gold: 0 });
+  const openedRewardsRef = useRef<OpenedChestRewards>(createEmptyOpenedRewards());
   const wheelResolverRef = useRef<(() => void) | null>(null);
   const currentRoundWatchNotesRef = useRef<string[]>([]);
   const dropGainTimerRef = useRef<number | null>(null);
@@ -211,6 +253,78 @@ export default function App() {
       localStorage.setItem(STORAGE_KEYS.lifetimeChests, JSON.stringify(lifetimeChests));
     } catch {}
   }, [lifetimeChests]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.economy, JSON.stringify(economyConfig));
+    } catch {}
+  }, [economyConfig]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEYS.presetVersion, DEFAULT_PRESET_VERSION);
+      localStorage.setItem(STORAGE_KEYS.localDirty, hasLocalDiff ? 'true' : 'false');
+    } catch {}
+  }, [hasLocalDiff]);
+
+  useEffect(() => {
+    let active = true;
+    decodeSharePresetFromLocation().then((shared) => {
+      if (!active || !shared) return;
+      if (shared.gameConfig) setConfig(shared.gameConfig);
+      if (shared.economyConfig) setEconomyConfig(shared.economyConfig);
+      setShareLoadedNotice(true);
+      if (window.location.hash.includes('preset=')) {
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Incrementally open newly gained chests in the current session using active EconomyConfig drop pools
+  useEffect(() => {
+    const { blue, purple, gold } = runStats.chests;
+    if (blue === 0 && purple === 0 && gold === 0) {
+      if (
+        openedChestsRef.current.blue !== 0 ||
+        openedChestsRef.current.purple !== 0 ||
+        openedChestsRef.current.gold !== 0
+      ) {
+        openedChestsRef.current = { blue: 0, purple: 0, gold: 0 };
+        const empty = createEmptyOpenedRewards();
+        openedRewardsRef.current = empty;
+        setOpenedRewards(empty);
+      }
+      return;
+    }
+
+    const dBlue = Math.max(0, blue - openedChestsRef.current.blue);
+    const dPurple = Math.max(0, purple - openedChestsRef.current.purple);
+    const dGold = Math.max(0, gold - openedChestsRef.current.gold);
+
+    if (dBlue > 0 || dPurple > 0 || dGold > 0) {
+      const next = rollChestBatch(
+        dBlue,
+        dPurple,
+        dGold,
+        economyConfig,
+        openedRewardsRef.current
+      );
+      openedChestsRef.current = { blue, purple, gold };
+      openedRewardsRef.current = next;
+      setOpenedRewards(next);
+    }
+  }, [runStats.chests.blue, runStats.chests.purple, runStats.chests.gold, economyConfig]);
+
+  const handleRerollOpenedChests = useCallback(() => {
+    const { blue, purple, gold } = runStats.chests;
+    const next = rollChestBatch(blue, purple, gold, economyConfig);
+    openedChestsRef.current = { blue, purple, gold };
+    openedRewardsRef.current = next;
+    setOpenedRewards(next);
+  }, [runStats.chests, economyConfig]);
 
   const sleep = (ms: number) =>
     new Promise<void>((resolve) => {
@@ -683,7 +797,7 @@ export default function App() {
           </span>
 
           {/* Zone 2: Clean single-line text nav links */}
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-slate-300">
+          <nav className="hidden md:flex items-center gap-5 text-sm font-medium text-slate-300">
             <button
               type="button"
               onClick={() => setActiveTab('board')}
@@ -705,6 +819,17 @@ export default function App() {
               }`}
             >
               概率分析
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('economy')}
+              className={`py-1 border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'economy'
+                  ? 'border-amber-400 text-amber-300 font-semibold'
+                  : 'border-transparent hover:text-amber-300'
+              }`}
+            >
+              礼包数值
             </button>
             <button
               type="button"
@@ -766,6 +891,15 @@ export default function App() {
           </button>
           <button
             type="button"
+            onClick={() => setActiveTab('economy')}
+            className={`whitespace-nowrap font-medium ${
+              activeTab === 'economy' ? 'text-amber-300 font-bold' : 'text-slate-300'
+            }`}
+          >
+            礼包数值
+          </button>
+          <button
+            type="button"
             onClick={() => setRulesOpen(true)}
             className="text-slate-300 hover:text-amber-300 whitespace-nowrap"
           >
@@ -787,6 +921,32 @@ export default function App() {
           </button>
         </div>
 
+        {shareLoadedNotice && (
+          <div className="mb-5 rounded-xl bg-sky-500/15 border border-sky-400/35 px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-sky-100">
+            <span>已自动载入分享链接中的最新配置并保存至本地。</span>
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => {
+                  setConfig(DEFAULT_CONFIG);
+                  setEconomyConfig(DEFAULT_ECONOMY_CONFIG);
+                  setShareLoadedNotice(false);
+                }}
+                className="font-semibold text-amber-300 hover:text-amber-200 underline underline-offset-2"
+              >
+                改回仓库默认
+              </button>
+              <button
+                type="button"
+                onClick={() => setShareLoadedNotice(false)}
+                className="text-slate-300 hover:text-white"
+              >
+                知道了
+              </button>
+            </div>
+          </div>
+        )}
+
         {activeTab === 'probability' && (
           <ProbabilityView
             config={config}
@@ -794,6 +954,21 @@ export default function App() {
             isCalculating={isCalculatingProb}
             onRecalculate={(trials) => triggerProbabilityCalc(config, trials)}
             onOpenConfig={() => setConfigOpen(true)}
+            onExportCsv={() => exportAllConfigsCsv(config, probReport, economyConfig)}
+            onOpenPresetSync={() => setPresetSyncOpen(true)}
+          />
+        )}
+
+        {activeTab === 'economy' && (
+          <EconomyView
+            gameConfig={config}
+            economy={economyConfig}
+            report={probReport}
+            hasLocalDiff={hasLocalDiff}
+            onChange={setEconomyConfig}
+            onReset={() => setEconomyConfig(DEFAULT_ECONOMY_CONFIG)}
+            onOpenGameConfig={() => setConfigOpen(true)}
+            onOpenPresetSync={() => setPresetSyncOpen(true)}
           />
         )}
 
@@ -1064,6 +1239,78 @@ export default function App() {
                   <span className="text-amber-300 font-semibold">{runStats.watchHits}</span>
                 </div>
               </div>
+
+              {/* Opened Rewards Summary directly below progress */}
+              <div className="mt-3 pt-3 border-t border-slate-800">
+                <div className="flex items-center justify-between text-xs mb-2.5">
+                  <span className="text-slate-300 font-semibold">
+                    宝箱开出奖励
+                    {openedRewards.totalChestsOpened > 0 && (
+                      <span className="ml-1.5 text-slate-400 font-normal font-mono-tabular">
+                        （已开 {openedRewards.totalChestsOpened} 箱）
+                      </span>
+                    )}
+                  </span>
+                  {openedRewards.totalChestsOpened > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRerollOpenedChests}
+                      className="text-[11px] font-semibold text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
+                    >
+                      重开试抽
+                    </button>
+                  )}
+                </div>
+
+                {openedRewards.totalChestsOpened === 0 ? (
+                  <p className="text-[11px] text-slate-500">
+                    投入获得宝箱后，将按「礼包数值」配置的概率池自动全部开启并汇总奖励。
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="rounded-lg bg-[#0B1526]/90 border border-amber-500/25 px-3 py-2 flex items-center justify-between text-xs">
+                      <span className="text-amber-300 font-semibold">兑换券总计</span>
+                      <div className="text-right font-mono-tabular">
+                        <span className="text-sm font-bold text-amber-300">
+                          {openedRewards.ticketDirect + openedRewards.ticketFromBox} 张
+                        </span>
+                        <span className="ml-2 text-[11px] text-slate-400">
+                          直接 {openedRewards.ticketDirect} + 宝箱({openedRewards.ticketBoxesOpened}个)开 {openedRewards.ticketFromBox}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-x-3 gap-y-1.5 text-xs font-mono-tabular">
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-slate-400">提交材料</span>
+                        <span className="text-slate-100 font-semibold">{openedRewards.mat}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-purple-300/90">UR碎片</span>
+                        <span className="text-purple-300 font-semibold">{openedRewards.ur}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-slate-400">紫资源箱</span>
+                        <span className="text-slate-100 font-semibold">{openedRewards.res}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-slate-400">传说晶石</span>
+                        <span className="text-slate-100 font-semibold">{openedRewards.eq}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-slate-400">5m加速</span>
+                        <span className="text-slate-100 font-semibold">{openedRewards.spd}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="font-sans text-slate-400">强化石</span>
+                        <span className="text-slate-100 font-semibold">
+                          {openedRewards.stone.toLocaleString()}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
           </section>
 
@@ -1073,13 +1320,26 @@ export default function App() {
             <div className="rounded-2xl bg-[#132238]/95 border border-slate-700/70 p-5">
               <div className="flex items-center justify-between gap-2 mb-3">
                 <h2 className="text-base font-bold text-slate-100">奖励次数配置</h2>
-                <button
-                  type="button"
-                  onClick={() => setConfigOpen(true)}
-                  className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap shrink-0"
-                >
-                  修改配置
-                </button>
+                <div className="flex items-center gap-3 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => setPresetSyncOpen(true)}
+                    className={`text-xs font-semibold transition-colors whitespace-nowrap ${
+                      hasLocalDiff
+                        ? 'text-emerald-300 hover:text-emerald-200'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {hasLocalDiff ? '设为 GitHub 默认*' : '保存/分享默认'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfigOpen(true)}
+                    className="text-xs font-semibold text-amber-400 hover:text-amber-300 transition-colors whitespace-nowrap"
+                  >
+                    修改配置
+                  </button>
+                </div>
               </div>
 
               <div className="space-y-2 text-xs">
@@ -1172,13 +1432,36 @@ export default function App() {
         config={config}
         disabled={isRunning}
         onSave={setConfig}
+        onSaveAndSyncDefault={(next) => {
+          setConfig(next);
+          setConfigOpen(false);
+          setPresetSyncOpen(true);
+        }}
         onClose={() => setConfigOpen(false)}
+      />
+
+      <PresetSyncModal
+        isOpen={presetSyncOpen}
+        gameConfig={config}
+        economyConfig={economyConfig}
+        hasLocalDiff={hasLocalDiff}
+        onImportPreset={(next) => {
+          if (next.gameConfig) setConfig(next.gameConfig);
+          if (next.economyConfig) setEconomyConfig(next.economyConfig);
+        }}
+        onResetToRepoDefault={() => {
+          setConfig(DEFAULT_CONFIG);
+          setEconomyConfig(DEFAULT_ECONOMY_CONFIG);
+          setShareLoadedNotice(false);
+        }}
+        onClose={() => setPresetSyncOpen(false)}
       />
 
       <SummaryModal
         isOpen={phase === 'ROUND_SUMMARY'}
         stats={runStats}
         remainingBoardCount={remainingBoardCount}
+        openedRewards={openedRewards}
         onClose={handleCloseSummary}
       />
 

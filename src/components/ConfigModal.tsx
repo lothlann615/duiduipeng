@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, RotateCcw, Trash2, X } from 'lucide-react';
+import { Github, Plus, RotateCcw, Trash2, X } from 'lucide-react';
 import {
   DEFAULT_CONFIG,
   formatWheelSliceLabels,
@@ -12,6 +12,7 @@ interface ConfigModalProps {
   config: GameConfig;
   disabled: boolean;
   onSave: (nextConfig: GameConfig) => void;
+  onSaveAndSyncDefault?: (nextConfig: GameConfig) => void;
   onClose: () => void;
 }
 
@@ -194,6 +195,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
   config,
   disabled,
   onSave,
+  onSaveAndSyncDefault,
   onClose,
 }) => {
   const [activeTab, setActiveTab] = useState<'basic' | 'assist' | 'wheel'>('basic');
@@ -669,7 +671,7 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
           )}
         </div>
 
-        <div className="px-6 py-4 border-t border-slate-700/70 bg-[#0F1B2E] flex items-center justify-between gap-3">
+        <div className="px-6 py-4 border-t border-slate-700/70 bg-[#0F1B2E] flex flex-wrap items-center justify-between gap-3">
           <button
             type="button"
             disabled={disabled}
@@ -680,7 +682,21 @@ export const ConfigModal: React.FC<ConfigModalProps> = ({
             恢复默认
           </button>
 
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
+            {onSaveAndSyncDefault && (
+              <button
+                type="button"
+                disabled={disabled || invalidWeights}
+                onClick={() => {
+                  if (invalidWeights) return;
+                  onSaveAndSyncDefault(draft);
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-semibold bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 hover:bg-emerald-500/30 disabled:opacity-40 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Github className="w-3.5 h-3.5" />
+                保存并设为 GitHub 默认
+              </button>
+            )}
             <button
               type="button"
               onClick={onClose}

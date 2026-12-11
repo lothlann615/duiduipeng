@@ -1,11 +1,13 @@
 import React from 'react';
 import { RunStats } from '../types/game';
+import { OpenedChestRewards } from '../utils/exportReport';
 import { ChestArtwork } from './EggArtwork';
 
 interface SummaryModalProps {
   isOpen: boolean;
   stats: RunStats;
   remainingBoardCount: number;
+  openedRewards?: OpenedChestRewards;
   onClose: () => void;
 }
 
@@ -13,11 +15,14 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
   isOpen,
   stats,
   remainingBoardCount,
+  openedRewards,
   onClose,
 }) => {
   if (!isOpen) return null;
 
   const extraDrops = stats.totalDrops - stats.baseDrops;
+  const totalTickets =
+    (openedRewards?.ticketDirect ?? 0) + (openedRewards?.ticketFromBox ?? 0);
 
   return (
     <div
@@ -127,6 +132,57 @@ export const SummaryModal: React.FC<SummaryModalProps> = ({
               </div>
             </div>
           </div>
+
+          {/* Chest opened rewards */}
+          {openedRewards && openedRewards.totalChestsOpened > 0 && (
+            <div>
+              <div className="flex items-center justify-between text-xs mb-2.5">
+                <span className="font-semibold text-slate-300">
+                  全部宝箱开启奖励（共 {openedRewards.totalChestsOpened} 箱）
+                </span>
+                {openedRewards.ticketBoxesOpened > 0 && (
+                  <span className="text-slate-400 font-mono-tabular">
+                    含兑换券宝箱 ×{openedRewards.ticketBoxesOpened}
+                    {openedRewards.ticketBoxJackpots > 0
+                      ? `（暴击 ${openedRewards.ticketBoxJackpots} 次）`
+                      : ''}
+                  </span>
+                )}
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-xs font-mono-tabular">
+                <div className="rounded-lg bg-[#0B1526] border border-amber-500/30 px-2.5 py-2 flex items-center justify-between gap-1">
+                  <span className="font-sans text-amber-300">兑换券</span>
+                  <span className="font-bold text-amber-300">{totalTickets}</span>
+                </div>
+                <div className="rounded-lg bg-[#0B1526] px-2.5 py-2 flex items-center justify-between gap-1">
+                  <span className="font-sans text-slate-400">提交材料</span>
+                  <span className="font-semibold text-slate-100">{openedRewards.mat}</span>
+                </div>
+                <div className="rounded-lg bg-[#0B1526] px-2.5 py-2 flex items-center justify-between gap-1">
+                  <span className="font-sans text-purple-300">UR碎片</span>
+                  <span className="font-semibold text-purple-300">{openedRewards.ur}</span>
+                </div>
+                <div className="rounded-lg bg-[#0B1526] px-2.5 py-2 flex items-center justify-between gap-1">
+                  <span className="font-sans text-slate-400">紫资源箱</span>
+                  <span className="font-semibold text-slate-100">{openedRewards.res}</span>
+                </div>
+                <div className="rounded-lg bg-[#0B1526] px-2.5 py-2 flex items-center justify-between gap-1">
+                  <span className="font-sans text-slate-400">传说晶石</span>
+                  <span className="font-semibold text-slate-100">{openedRewards.eq}</span>
+                </div>
+                <div className="rounded-lg bg-[#0B1526] px-2.5 py-2 flex items-center justify-between gap-1">
+                  <span className="font-sans text-slate-400">5m加速</span>
+                  <span className="font-semibold text-slate-100">{openedRewards.spd}</span>
+                </div>
+                <div className="rounded-lg bg-[#0B1526] px-2.5 py-2 flex items-center justify-between gap-1 col-span-2">
+                  <span className="font-sans text-slate-400">强化石</span>
+                  <span className="font-semibold text-slate-100">
+                    {openedRewards.stone.toLocaleString()}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
 
           <p className="text-xs text-slate-400">
             棋盘当前保留 <span className="font-mono-tabular font-semibold text-slate-200">{remainingBoardCount}</span> 个未消除彩蛋，将在下次投入时继续参与消除。

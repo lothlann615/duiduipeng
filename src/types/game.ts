@@ -152,3 +152,58 @@ export interface ProbabilityReport {
   emptyStartResults: ProbabilityModeResult[];
   equalSpendResults: EqualSpendStrategyResult[];
 }
+
+export type ChestTier = 'blue' | 'purple' | 'gold';
+
+export type EconomyItemKey =
+  | 'ticket'
+  | 'ticketBox'
+  | 'mat'
+  | 'ur'
+  | 'res'
+  | 'eq'
+  | 'spd'
+  | 'stone';
+
+export interface ChestDropEntry {
+  id: string;
+  item: EconomyItemKey;
+  qty: number;
+  probability: number; // percentage 0 - 100
+}
+
+export interface ShopPackTier {
+  id: string;
+  name: string;
+  price: number;
+  dailyLimit: number;
+  diamonds: number;
+  eggCoins: number;
+}
+
+export interface EconomyConfig {
+  eventDays: number;
+  signInDaily: number[]; // length 7
+  questFreeCoins: number;
+  battlePassPrice: number;
+  battlePassCoins: number;
+  ticketBoxEV: number;
+  packs: ShopPackTier[];
+  chests: Record<ChestTier, ChestDropEntry[]>;
+}
+
+export interface OldSlotBaselineRow {
+  id: string;
+  name: string;
+  oldSpend: number;
+  oldTokens: number;
+  oldTicket: number;
+  oldMat: number;
+  oldUr: number;
+  oldRes: number;
+  oldEq: number;
+  oldSpd: number;
+  oldStone: number;
+  recommendedMode: MultiplierOption;
+}
+
